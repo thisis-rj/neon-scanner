@@ -351,18 +351,14 @@ def ratings_section(sb, tickers: list[str], since: datetime) -> list[dict]:
 
 
 def shorts_section(sb, tickers: list[str], since: datetime) -> list[dict]:
-    """Short-seller news on these stocks newly published since the window (ingest/short_sellers.py)."""
-    # Fresh only: published on/after the window date AND first seen by our collector after the previous report.
-    rows = sb.table("short_seller_news").select("url,ticker,firms,title,source,published,kind,fetched_at").in_(
-        "ticker", tickers).gte("published", since.date().isoformat()).gte("fetched_at", since.isoformat()).order(
-        "published", desc=True).execute().data or []
-    seen, out = set(), []
-    for r in rows:  # one line per syndicated story
-        k = (r["ticker"], r["title"].lower())
-        if k not in seen:
-            seen.add(k)
-            out.append(r)
-    return out
+    """New short attacks by known short sellers on these stocks (ingest/short_campaigns.py)."""
+    # Fresh only: first stored after the previous report, and announced within the last week
+    # (an old attack we only just discovered is not news).
+    rows = sb.table("short_campaigns").select("ticker,firm,announced,first_url,first_title,first_source,first_seen").in_(
+        "ticker", tickers).gte("first_seen", since.isoformat()).gte(
+        "announced", (since.date() - timedelta(days=7)).isoformat()).order("announced", desc=True).execute().data or []
+    return [dict(url=r["first_url"], ticker=r["ticker"], firms=[r["firm"]], title=r["first_title"],
+                 source=r["first_source"], published=r["announced"], kind="report") for r in rows]
 
 
 def earnings_section(sb, tickers: list[str], today: date) -> list[dict]:

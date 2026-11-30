@@ -323,25 +323,22 @@ async function loadData(): Promise<{
       }
     }
 
-    // Short-seller news (ingest/short_sellers.py; target checked by the AI model), one row per story.
+    // Short attacks by known short sellers (ingest/short_campaigns.py), newest first.
     const { data: shortRows } = await sb
-      .from("short_seller_news")
-      .select("url,ticker,title,source,published,kind,firms")
+      .from("short_campaigns")
+      .select("ticker,firm,announced,first_url,first_title,first_source,price_announced,price_now,price_now_date")
       .in("ticker", heldTickers)
-      .gte("published", since)
-      .order("published", { ascending: false });
-    const seenStory = new Set<string>();
+      .order("announced", { ascending: false });
     for (const r of shortRows ?? []) {
-      const k = `${r.ticker}|${String(r.title).toLowerCase()}`;
-      if (seenStory.has(k)) continue;
-      seenStory.add(k);
       sig(String(r.ticker)).shorts.push({
-        url: String(r.url),
-        title: String(r.title),
-        source: r.source == null ? null : String(r.source),
-        published: String(r.published),
-        kind: r.kind === "report" ? "report" : "commentary",
-        firms: (r.firms as string[] | null) ?? [],
+        firm: String(r.firm),
+        announced: String(r.announced),
+        url: r.first_url == null ? null : String(r.first_url),
+        title: r.first_title == null ? null : String(r.first_title),
+        source: r.first_source == null ? null : String(r.first_source),
+        price_announced: r.price_announced == null ? null : Number(r.price_announced),
+        price_now: r.price_now == null ? null : Number(r.price_now),
+        price_now_date: r.price_now_date == null ? null : String(r.price_now_date),
       });
     }
 

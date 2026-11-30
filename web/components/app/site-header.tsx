@@ -26,7 +26,7 @@ const NAV = [
   { href: "/sectors", label: "Sectors" },
   { href: "/short-sellers", label: "Short sellers" },
   { href: "/lag7", label: "Lag7" },
-  { href: "/earnings-test", label: "Earnings test" },
+  // { href: "/earnings-test", label: "Earnings test" }, // hidden from the menu (Riya, Nov 2026); page still at /earnings-test
 ] as const;
 
 function isActive(pathname: string, href: string) {

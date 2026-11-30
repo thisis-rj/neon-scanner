@@ -1,129 +1,145 @@
 import { supabaseServer } from "@/lib/supabase";
 import { PageHeader } from "@/components/app/page-header";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
+import { fmtUsdExact, shortDate } from "@/lib/format";
+import { Table,TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 export const dynamic = "force-dynamic";
 
-// Short-seller news (ingest/short_sellers.py, Google News + AI target check):
-// which of our holdings short sellers are betting against, and every short
-// report in the news market-wide.
-type Row = { url: string; ticker: string | null; firms: string[]; title: string; source: string | null; published: string; kind: "report" | "commentary" };
+// One row per short attack (ingest/short_campaigns.py → short_campaigns):
+// which known short seller went public against which stock, and the date.
+// Prices are Yahoo closes (that day, and the latest close) — nothing computed here.
+type Attack = {
+  ticker: string;
+  firm: string;
+  announced: string;
+  company: string | null;
+  first_url: string | null;
+  first_title: string | null;
+  first_source: string | null;
+  price_announced: number | null;
+  price_now: number | null;
+  price_now_date: string | null;
+};
+type EuPos = { holder: string; issuer: string; net_short: number; position_date: string };
 
-const nice = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const day = shortDate;
+const px = (n: number | null) => fmtUsdExact(n, true);
 
-function Item({ r }: { r: Row }) {
+function AttackTable({ rows }: { rows: Attack[] }) {
   return (
-    <li className="flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
-      <a href={r.url} target="_blank" rel="noreferrer" className="text-sm text-foreground underline-offset-4 hover:underline">
-        {r.title}
-      </a>
-      <span className="text-xs text-muted-foreground">
-        {nice(r.published)}
-        {r.source ? ` · ${r.source}` : ""}
-        {r.firms.length ? ` · ${r.firms.join(", ")}` : ""}
-      </span>
-    </li>
+    <Table>
+      <TableHeader>
+        <TableRow>
+          <TableHead>Stock</TableHead>
+          <TableHead>Short seller</TableHead>
+          <TableHead>Date announced</TableHead>
+          <TableHead>Source</TableHead>
+          <TableHead className="text-right">Price that day</TableHead>
+          <TableHead className="text-right">Price now</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.map((r) => (
+          <TableRow key={`${r.ticker}|${r.firm}`}>
+            <TableCell>
+              <span className="font-mono font-medium">{r.ticker}</span>
+              {r.company && <span className="ml-2 text-xs text-muted-foreground">{r.company}</span>}
+            </TableCell>
+            <TableCell>{r.firm}</TableCell>
+            <TableCell className="whitespace-nowrap">{day(r.announced)}</TableCell>
+            <TableCell className="max-w-[22rem]">
+              {r.first_url ? (
+                <a href={r.first_url} target="_blank" rel="noreferrer" className="line-clamp-2 text-sm underline-offset-4 hover:underline" title={r.first_title ?? ""}>
+                  {r.first_title ?? "link"}
+                </a>
+              ) : (
+                "—"
+              )}
+              {r.first_source && <span className="text-xs text-muted-foreground">{r.first_source}</span>}
+            </TableCell>
+            <TableCell className="text-right font-mono tabular-nums">{px(r.price_announced)}</TableCell>
+            <TableCell className="text-right font-mono tabular-nums">
+              {px(r.price_now)}
+              {r.price_now_date && <div className="text-[11px] font-sans text-muted-foreground">{day(r.price_now_date)}</div>}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   );
 }
 
 export default async function ShortSellersPage() {
   const sb = supabaseServer();
-  const since = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10);
-  const [{ data: news }, { data: pos }] = await Promise.all([
-    sb.from("short_seller_news").select("url,ticker,firms,title,source,published,kind").gte("published", since).order("published", { ascending: false }).limit(1000),
-    sb.from("portfolio_positions").select("person,ticker,stock_name").gt("qty", 0),
+  const [{ data: att }, { data: pos }, { data: eu }] = await Promise.all([
+    sb.from("short_campaigns").select("ticker,firm,announced,company,first_url,first_title,first_source,price_announced,price_now,price_now_date").order("announced", { ascending: false }).limit(1000),
+    sb.from("portfolio_positions").select("ticker").gt("qty", 0),
+    sb.from("eu_short_positions").select("holder,issuer,net_short,position_date,fetched_at").order("position_date", { ascending: false }).limit(200),
   ]);
-  const rows = (news ?? []) as Row[];
-  const owners = new Map<string, { name: string | null; people: Set<string> }>();
-  for (const p of pos ?? []) {
-    const o = owners.get(String(p.ticker)) ?? { name: p.stock_name ?? null, people: new Set<string>() };
-    o.people.add(String(p.person));
-    owners.set(String(p.ticker), o);
-  }
-  const mine = new Map<string, Row[]>();
-  const seenMine = new Set<string>();
-  for (const r of rows) {
-    if (!r.ticker) continue;
-    const k = `${r.ticker}|${r.title.toLowerCase()}`; // same story syndicated by several outlets
-    if (seenMine.has(k)) continue;
-    seenMine.add(k);
-    mine.set(r.ticker, [...(mine.get(r.ticker) ?? []), r]);
-  }
-  const ranked = [...mine.entries()].sort(
-    (a, b) => b[1].filter((r) => r.kind === "report").length - a[1].filter((r) => r.kind === "report").length || b[1][0].published.localeCompare(a[1][0].published),
-  );
-  const seen = new Set<string>();
-  const market = rows.filter((r) => !r.ticker && r.kind === "report").filter((r) => (seen.has(r.title) ? false : (seen.add(r.title), true)));
-  const clean = [...owners.keys()].filter((t) => !mine.has(t)).sort();
+  const rows = (att ?? []) as Attack[];
+  const held = new Set((pos ?? []).map((p) => String(p.ticker)));
+  const mine = rows.filter((r) => held.has(r.ticker));
+  const others = rows.filter((r) => !held.has(r.ticker));
+  const clean = [...held].filter((t) => !mine.some((r) => r.ticker === t)).sort();
+  const euRows = (eu ?? []) as (EuPos & { fetched_at: string })[];
 
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Short sellers"
-        description="Short sellers bet a stock will fall and often publish a report saying why. A new short report on a stock you own is worth reading the same day. Sources: news coverage (Google News), with each headline checked for who the short seller is actually betting against. Last 60 days."
+        description="One row per short attack: a known short seller publicly said they are betting against a stock. US funds don't have to disclose short positions, so the date shown is the first day it became public (the earliest article we found naming the short seller and the company). Prices are Yahoo closing prices."
       />
-
-      <section className="flex flex-col gap-3">
-        <h2 className="text-sm font-medium">On your stocks</h2>
-        {ranked.length === 0 && <p className="text-sm text-muted-foreground">No short-seller activity on your stocks in the last 60 days.</p>}
-        {ranked.map(([t, rs]) => {
-          const reports = rs.filter((r) => r.kind === "report");
-          const firms = [...new Set(rs.flatMap((r) => r.firms))];
-          const o = owners.get(t);
-          return (
-            <Card key={t} size="sm">
-              <CardHeader className="border-b">
-                <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="font-mono">{t}</span>
-                  <span className="font-normal text-muted-foreground">{o?.name}</span>
-                  {reports.length > 0 ? (
-                    <Badge variant="negative">{reports.length} short report{reports.length > 1 ? "s" : ""}</Badge>
-                  ) : (
-                    <Badge variant="outline">commentary only</Badge>
-                  )}
-                  {firms.length > 0 && <span className="text-xs font-normal text-muted-foreground">{firms.join(", ")}</span>}
-                </CardTitle>
-                <CardAction className="text-[11px] text-muted-foreground">
-                  held by {[...(o?.people ?? [])].join(" & ")} · latest {nice(rs[0].published)}
-                </CardAction>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3">
-                {reports.length > 0 && (
-                  <div>
-                    <p className="mb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Reports / attacks</p>
-                    <ul className="flex flex-col divide-y divide-border">{reports.slice(0, 8).map((r) => <Item key={r.url} r={r} />)}</ul>
-                  </div>
-                )}
-                {rs.length > reports.length && (
-                  <div>
-                    <p className="mb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Commentary</p>
-                    <ul className="flex flex-col divide-y divide-border">
-                      {rs.filter((r) => r.kind === "commentary").slice(0, 6).map((r) => <Item key={r.url} r={r} />)}
-                    </ul>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          );
-        })}
-        {clean.length > 0 && (
-          <p className="text-xs text-muted-foreground">No short-seller news in 60 days: {clean.join(", ")}</p>
-        )}
-      </section>
 
       <Card size="sm">
         <CardHeader className="border-b">
-          <CardTitle className="text-xs font-medium tracking-wide text-muted-foreground uppercase">All short reports in the news</CardTitle>
-          <CardAction className="text-[11px] text-muted-foreground">any company · last 60 days</CardAction>
+          <CardTitle className="text-sm">On your stocks</CardTitle>
         </CardHeader>
-        <CardContent>
-          {market.length === 0 ? (
-            <p className="text-sm text-muted-foreground">None found.</p>
-          ) : (
-            <ul className="flex flex-col divide-y divide-border">{market.slice(0, 60).map((r) => <Item key={r.url} r={r} />)}</ul>
-          )}
+        <CardContent className="flex flex-col gap-3">
+          {mine.length === 0 ? <p className="text-sm text-muted-foreground">No known short attack on your stocks.</p> : <AttackTable rows={mine} />}
+          {clean.length > 0 && <p className="text-xs text-muted-foreground">No known short attack: {clean.join(", ")}</p>}
         </CardContent>
+      </Card>
+
+      {held.has("ASML") && (
+        <Card size="sm">
+          <CardHeader className="border-b">
+            <CardTitle className="text-sm">ASML · Dutch short register (AFM)</CardTitle>
+            <CardAction className="text-[11px] text-muted-foreground">EU funds must disclose shorts of 0.5% or more</CardAction>
+          </CardHeader>
+          <CardContent>
+            {euRows.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No fund is publicly short 0.5% or more of ASML on the AFM register (checked nightly).</p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Fund</TableHead>
+                    <TableHead className="text-right">Net short (% of shares)</TableHead>
+                    <TableHead>Position date</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {euRows.map((r) => (
+                    <TableRow key={`${r.holder}|${r.position_date}`}>
+                      <TableCell>{r.holder}</TableCell>
+                      <TableCell className="text-right font-mono tabular-nums">{r.net_short}%</TableCell>
+                      <TableCell>{day(r.position_date)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      <Card size="sm">
+        <CardHeader className="border-b">
+          <CardTitle className="text-sm">Other short attacks</CardTitle>
+          <CardAction className="text-[11px] text-muted-foreground">stocks you don't own · newest first</CardAction>
+        </CardHeader>
+        <CardContent>{others.length === 0 ? <p className="text-sm text-muted-foreground">None found.</p> : <AttackTable rows={others} />}</CardContent>
       </Card>
     </div>
   );

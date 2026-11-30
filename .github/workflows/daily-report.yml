@@ -59,6 +59,10 @@ jobs:
         if: ${{ github.event_name == 'schedule' || inputs.template == 'none' }}
         run: python -m ingest.short_sellers
         continue-on-error: true
+      - name: Short attacks (one row per short seller + stock)
+        if: ${{ github.event_name == 'schedule' || inputs.template == 'none' }}
+        run: python -m ingest.short_campaigns
+        continue-on-error: true
       - name: Build reports and send WhatsApp
         if: ${{ github.event_name == 'schedule' || inputs.template == 'none' }}
         run: |

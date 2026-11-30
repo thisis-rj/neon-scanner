@@ -2,6 +2,15 @@
 
 What changed, why, and what is still open. Newest first. Add an entry when you change behavior that someone else relies on.
 
+## 2026-11-30 — Short sellers: one row per short attack (not news); Earnings test hidden
+
+Author: Riya (with Claude).
+
+- **`ingest/short_campaigns.py`** (migrations 044, 045; runs nightly in `daily-report.yml` after `short_sellers`) — one row per (stock, known short seller) in `short_campaigns`: date announced = earliest article naming both (US short positions aren't disclosed, so the public date is the earliest knowable), that day's Yahoo close, and the latest close (`price_now`, refreshed nightly). Ticker comes only from Yahoo search, never the AI model. Rows accumulate and keep the earliest date. Also reads the Dutch AFM short register for ASML into `eu_short_positions`.
+- **/short-sellers** rewritten: your stocks (Stock · Short seller · Date announced · Source · Price that day · Price now), ASML register box, other attacks. News and commentary lists removed.
+- **My Stocks** short pill and the **daily WhatsApp** short line now read `short_campaigns` (report: attacks first stored since the last report and announced within the last week).
+- **Earnings test** removed from the menu; the page still works at `/earnings-test`.
+
 ## 2026-11-28 — Riya's fund board: only funds that beat the S&P (or legends); labels by dollars
 
 Author: Riya (with Claude). Vijay: ingest and config are unchanged except one CIK fix (below); all funds are still collected — pages filter for display.
