@@ -376,6 +376,87 @@ def shorts_section(sb, tickers: list[str], since: datetime) -> list[dict]:
                  source=r["first_source"], published=r["announced"], kind="report") for r in rows]
 
 
+NEWS_PROMPT = """You pick the news a shareholder must know. Input: numbered headlines, each tagged [TICKER] = the stock it was searched for. Today is {today}.
+Keep ONLY headlines reporting a material event for that company: deal / takeover / investment, lawsuit or court ruling, regulator or government action, hearing or testimony, CEO or executive change, guidance, big contract or customer, product or drug approval or rejection, recall, outage, short-seller attack, index change, layoffs.
+DROP: share-price-move stories ("shares rise 3%", "best day since"), stock-pick lists and predictions, opinion and analysis, earnings previews or earnings-date notices, a fund or investor buying/selling shares (13F holding notices), local council / school board / zoning meetings, stories mainly about a different company.
+Merge headlines about the same event into one (keep the clearest headline's number).
+ALWAYS keep a scheduled event that takes place today (hearing, testimony, vote, court date, launch, deadline).
+Return ONLY a JSON array, most important first, max 6: [{{"i": <headline number>, "ticker": "<TICKER>", "line": "<max 14 words, plain English: what happened or what happens today>", "today": <true ONLY if the event itself takes place on {today}; a story published today about something already done (deal signed, lawsuit filed, appointment) is false; results releases are always false>}}]. Return [] if nothing qualifies."""
+
+
+def _groq_json(system: str, user: str) -> list:
+    key = os.environ.get("GROQ_API_KEY")
+    if not key:
+        return []
+    body = dict(model=os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"), temperature=0, max_tokens=3000,
+                reasoning_effort="low", include_reasoning=False,
+                messages=[dict(role="system", content=system), dict(role="user", content=user)])
+    for attempt in range(4):
+        try:
+            r = requests.post("https://api.groq.com/openai/v1/chat/completions", json=body,
+                              headers={"Authorization": f"Bearer {key}"}, timeout=90)
+            if r.status_code == 429:
+                time.sleep(float(r.headers.get("retry-after", 0) or 0) + 15 * (attempt + 1))
+                continue
+            r.raise_for_status()
+            txt = r.json()["choices"][0]["message"].get("content") or "[]"
+            return json.loads(txt[txt.index("["): txt.rindex("]") + 1])
+        except Exception as e:
+            print(f"  news pick error: {e}", flush=True)
+            time.sleep(5)
+    print("  news pick failed after 4 tries", flush=True)
+    return []
+
+
+def news_section(sb, tickers: list[str], since: datetime, today: date, names: dict[str, str]) -> list[dict]:
+    """Material news on these stocks since the window (Google News + AI pick, in batches of ~4
+    stocks so every stock gets its own picks), plus results due today from the earnings calendar."""
+    from ingest.short_sellers import gnews, short_name
+    per_t: dict[str, list[dict]] = {}
+    for t in tickers:
+        seen, got = set(), []
+        for it in gnews(f'"{short_name(t, names.get(t))}" when:2d'):
+            if it["published"] < since.date().isoformat() or it["title"].lower() in seen:
+                continue
+            seen.add(it["title"].lower())
+            got.append(dict(it, ticker=t))
+            if len(got) >= 15:
+                break
+        per_t[t] = got
+        time.sleep(0.4)
+    out: list[dict] = []
+    batch: list[dict] = []
+    groups: list[list[dict]] = []
+    for t in tickers:
+        if batch and len(batch) + len(per_t[t]) > 60:
+            groups.append(batch)
+            batch = []
+        batch += per_t[t]
+    if batch:
+        groups.append(batch)
+    system = NEWS_PROMPT.format(today=today.strftime("%A %d %B %Y"))
+    for g, heads in enumerate(groups):
+        if g:
+            time.sleep(8)
+        picks = _groq_json(system, "\n".join(f"{k}. [{h['ticker']}] {h['title']} ({h['source']}, {h['published']})"
+                                               for k, h in enumerate(heads)))
+        for p in picks:
+            i = p.get("i")
+            if not isinstance(i, int) or not 0 <= i < len(heads) or p.get("ticker") != heads[i]["ticker"]:
+                continue  # the model may only point at a real headline for the right stock
+            h = heads[i]
+            out.append(dict(ticker=h["ticker"], line=str(p.get("line") or h["title"]).strip().rstrip("."),
+                            today=bool(p.get("today")), url=h["url"], title=h["title"], source=h["source"],
+                            published=h["published"]))
+    for e in earnings_section(sb, tickers, today):  # scheduled results today (the calendar is the only source for results)
+        if e["date"] == today.isoformat():
+            out.insert(0, dict(ticker=e["ticker"], line="results due today", today=True, url=None,
+                               title=None, source="earnings calendar", published=today.isoformat()))
+    out.sort(key=lambda x: not x["today"])  # stable: today first, then the model's order
+    print(f"  news: {sum(len(v) for v in per_t.values())} headlines in {len(groups)} batches -> {len(out)} kept", flush=True)
+    return out
+
+
 def earnings_section(sb, tickers: list[str], today: date) -> list[dict]:
     rows = sb.table("earnings_calendar").select("ticker,name,next_earnings").in_("ticker", tickers).gte(
         "next_earnings", today.isoformat()).lte("next_earnings", (today + timedelta(days=14)).isoformat()).execute().data or []
@@ -449,13 +530,13 @@ def summarize(content: dict) -> dict:
         out.setdefault(k, "n/a")
     # News: up to 5, most important first; each headline shortened so the whole message fits 1,024 chars.
     prio = {w: i for i, (_, w) in enumerate(LABEL_ORDER)}
-    heads = []
+    heads = [f"{n['ticker']}: {'📅 ' if n['today'] else ''}{n['line']}" for n in content.get("news") or []]
     for f in sorted([x for x in fil if x["level"] == "high"], key=lambda x: prio.get(x["label"], 50)):
         heads.append(f"{f['ticker']}: {f['summary'].rstrip('.')}" if f.get("summary") else f"{f['ticker']}: {f['label']}")
     budget = 1015 - FIXED_LEN - sum(len(v) for v in out.values())
     shown = heads[:5]
     if not shown:
-        out["news"] = "No major filings on your stocks"
+        out["news"] = "No major news on your stocks"
     else:
         more = len(heads) - len(shown)
         tail = f" (+{more} more on the page)" if more else ""
@@ -554,7 +635,10 @@ def main() -> None:
         "report_date", today.isoformat()).execute().data or [] if r["sent_at"]}
     if a.send and not a.since and done:
         print(f"  already sent for {today}: {', '.join(sorted(done))}", flush=True)
-    pos = sb.table("portfolio_positions").select("person,ticker").gt("qty", 0).execute().data or []
+    pos = sb.table("portfolio_positions").select("person,ticker,stock_name").gt("qty", 0).execute().data or []
+    names = {r["ticker"]: r.get("stock_name") for r in pos}
+    all_t = sorted({r["ticker"] for r in pos if not a.person or r["person"] == a.person})
+    news_all = news_section(sb, all_t, since, today, names)
     people = sorted({r["person"] for r in pos if not a.person or r["person"] == a.person})
     market = market_section()
     try:
@@ -570,7 +654,7 @@ def main() -> None:
         content = dict(person=person, date=today.isoformat(), window_start=since.isoformat(), tickers=tickers,
                        market=market, filings=filings_section(tickers, since), insider=insider_section(sb, tickers, since),
                        ratings=ratings_section(sb, tickers, since), earnings=earnings_section(sb, tickers, today),
-                       shorts=shorts_section(sb, tickers, since))
+                       shorts=shorts_section(sb, tickers, since), news=[n for n in news_all if n["ticker"] in tickers])
         summary = summarize(content)
         sb.table("daily_reports").upsert(dict(person=person, report_date=today.isoformat(), window_start=since.isoformat(),
                                               built_at=now.isoformat(), summary=summary, content=content),

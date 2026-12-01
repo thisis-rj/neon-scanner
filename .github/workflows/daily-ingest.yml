@@ -8,8 +8,12 @@ name: Daily ingest
 # scripts in the other. Both jobs share secrets via env: at workflow level.
 
 on:
+  # Main trigger: Supabase pg_cron starts the weekday run at 22:00 UTC via the GitHub API
+  # (migration 047; run_type=monday on Mondays, daily otherwise) because GitHub's own
+  # schedule starts it 4-7 hours late. The weekday schedule below is only a backup: its
+  # gate job skips the run when a Supabase-started run already happened in the last 20h.
   schedule:
-    # 22:00 UTC weekdays = 6 PM ET (winter) / 5 PM ET (summer) — main daily pipeline.
+    # 22:00 UTC weekdays = 6 PM ET (winter) / 5 PM ET (summer) — main daily pipeline (backup).
     - cron: '0 22 * * 1-5'
     # 22:00 UTC Sunday — weekly analyst pass.
     - cron: '0 22 * * 0'
@@ -17,6 +21,12 @@ on:
     # (day after 13F deadline so SEC has published the new quarter's bulk data).
     - cron: '0 23 16 2,5,8,11 *'
   workflow_dispatch:
+    inputs:
+      run_type:
+        description: "daily = weekday pipeline; monday = + N-PORT refresh; full = everything incl. quarterly DERA (manual default)"
+        type: choice
+        options: [full, daily, monday]
+        default: full
 
 concurrency:
   group: daily-ingest
@@ -35,7 +45,36 @@ jobs:
   # Serialised so we never have two yfinance loops hitting Yahoo from
   # the same GH runner IP simultaneously (which risks rate-limit/ban).
   # ──────────────────────────────────────────────────────────────────
+  # ──────────────────────────────────────────────────────────────────
+  # GATE — the late GitHub backup schedule skips itself if Supabase already
+  # started today's run (a workflow_dispatch run in the last 20 hours).
+  # ──────────────────────────────────────────────────────────────────
+  gate:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      run: ${{ steps.g.outputs.run }}
+    steps:
+      - id: g
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ] || [ "${{ github.event.schedule }}" != "0 22 * * 1-5" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          since=$(date -u -d '20 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          n=$(gh run list -R "${{ github.repository }}" -w daily-ingest.yml -e workflow_dispatch --created ">=$since" \
+                --json conclusion -q '[.[] | select(.conclusion == "success" or .conclusion == "")] | length')
+          if [ "${n:-0}" -gt 0 ]; then
+            echo "Supabase-started run already covered today; backup skipped"; echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   yahoo:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 300   # 5h ceiling. prices.py @ 0.3s × 10K = ~50min PLUS Yahoo AUM + iShares + etf_metrics. Bumped May 2026 after scheduled runs were consistently timing out at the original 90min and dropping Q1 13F ingest.
     steps:
@@ -97,6 +136,8 @@ jobs:
   # All scripts use 8 req/sec pacing (under SEC's 10/s limit).
   # ──────────────────────────────────────────────────────────────────
   sec-edgar:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 300   # 5h ceiling. 8-K Groq summarization (paced ~10/min) + parse_13f/13d/form4 + form4_universe combined exceeds the original 90min on filing-heavy days. Bumped May 2026 after Q1 13F deadline runs timed out.
     steps:
@@ -148,7 +189,7 @@ jobs:
         continue-on-error: true
 
       - name: Refresh public N-PORT XML (Mondays only)
-        if: ${{ github.event.schedule == '0 22 * * 1' || github.event_name == 'workflow_dispatch' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_type != 'daily' }}
         run: python -m ingest.etf_flows --years 1
         continue-on-error: true
 
@@ -217,7 +258,7 @@ jobs:
   # ──────────────────────────────────────────────────────────────────
   dera-refresh:
     if: |
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && inputs.run_type == 'full') ||
       github.event.schedule == '0 23 16 2,5,8,11 *'
     runs-on: ubuntu-latest
     timeout-minutes: 60

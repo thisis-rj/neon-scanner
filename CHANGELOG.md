@@ -2,6 +2,14 @@
 
 What changed, why, and what is still open. Newest first. Add an entry when you change behavior that someone else relies on.
 
+## 2026-12-01 — Report: real news on your stocks; overnight job started by Supabase; Holdings shows industry
+
+Author: Riya (with Claude).
+
+- **News line** (`news_section` in `ingest/daily_report.py`): Google News per held stock since the window, AI-picked material events in batches of ~4 stocks (deals, lawsuits, regulators, hearings, executive changes, guidance, approvals…; drops price-move stories, stock picks, 13F holding notices, local meetings). Events happening that day come first, marked 📅; results due today come only from the earnings calendar. Major SEC filings follow. Report page has a "News on your stocks" section with links.
+- **daily-ingest.yml**: started by Supabase pg_cron at 22:00 UTC Mon–Fri (migration 047, `trigger_workflow()`; `run_type` monday/daily). GitHub's weekday schedule stays as a backup; a `gate` job skips it if a Supabase-started run happened in the last 20h. N-PORT refresh runs on `monday`/`full`; DERA only on `full` (manual default) or its quarterly schedule.
+- **Holdings**: the line under each issuer shows the Yahoo industry instead of ticker · shares.
+
 ## 2026-12-01 — Daily WhatsApp report: exact 6:30 PM start, no skipped windows, utility template
 
 Author: Riya (with Claude). Why: Mon 30 Nov's report started 14h late (GitHub's scheduler) and Meta silently dropped it (template v4 was approved but filed as MARKETING).

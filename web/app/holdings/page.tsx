@@ -92,6 +92,7 @@ async function fetchHoldings(): Promise<{
   filers: FilerSummary[];
   total: number;
   prices: Record<string, number>;
+  industries: Record<string, string>;
   costs: Record<string, CostEstimate>;
   nameToTicker: Record<string, string>;
   perf: Record<string, FilerPerf>;
@@ -336,15 +337,17 @@ function aggregateByIssuer(positions: Holding[]): Holding[] {
     }
   }
   const prices: Record<string, number> = {};
+  const industries: Record<string, string> = {}; // Yahoo industry label (tickers.industry)
   if (tickerSet.size > 0) {
     // Batch tickers so we don't blow Supabase's URL length on 800+ tickers
     const tickersArr = Array.from(tickerSet);
     const batchSize = 200;
     for (let i = 0; i < tickersArr.length; i += batchSize) {
       const batch = tickersArr.slice(i, i + batchSize);
-      const { data } = await sb.from("tickers").select("ticker,price").in("ticker", batch);
+      const { data } = await sb.from("tickers").select("ticker,price,industry").in("ticker", batch);
       for (const row of data ?? []) {
         if (row.price != null) prices[row.ticker] = row.price;
+        if (row.industry) industries[row.ticker] = row.industry;
       }
     }
   }
@@ -393,7 +396,7 @@ function aggregateByIssuer(positions: Holding[]): Holding[] {
     }
   }
 
-  return { filers, total: out.length, prices, costs, nameToTicker, perf };
+  return { filers, total: out.length, prices, industries, costs, nameToTicker, perf };
 }
 
 type FilerSummary = {
@@ -588,7 +591,7 @@ export default async function HoldingsPage() {
   const all = await fetchHoldings();
   // Riya's fund board (lib/fund-board.ts): only funds that passed her rule or are legends.
   const filers = all.filers.filter((f) => onBoard(f.cik));
-  const { total, prices, costs } = all;
+  const { total, prices, industries, costs } = all;
   // (nameToTicker mutation already applied to position.ticker in fetchHoldings)
 
   // Counts per tier for the filter badges. Filtering itself is client-side
@@ -749,8 +752,8 @@ export default async function HoldingsPage() {
                             <TableCell className={cn(cell, "max-w-40 pl-4")}>
                               <div className="flex flex-col leading-tight">
                                 <span className="truncate" title={`${h.issuer_name ?? ""} — CUSIP ${h.cusip}`}>{h.issuer_name ?? "—"}</span>
-                                <span className="font-mono text-[10px] text-muted-foreground">
-                                  {h.ticker ?? ""}{h.ticker ? " · " : ""}{fmtShares(h.shares)} sh
+                                <span className="truncate text-[10px] text-muted-foreground">
+                                  {(h.ticker && industries[h.ticker]) || "—"}
                                 </span>
                               </div>
                             </TableCell>

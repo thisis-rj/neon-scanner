@@ -13,6 +13,7 @@ export const dynamic = "force-dynamic";
 type Filing = { ticker: string; form: string; filed: string; label: string; what: string; level: string; url: string; summary: string | null };
 type Insider = { side: "buy" | "sell"; ticker: string; name: string; role: string; date: string; usd: number };
 type Rating = { ticker: string; firm: string; kind: string; grade: string; target: string; at: string };
+type News = { ticker: string; line: string; today: boolean; url: string | null; title: string | null; source: string | null; published: string };
 type Earn = { ticker: string; name: string | null; date: string };
 type Short = { url: string; ticker: string; firms: string[]; title: string; source: string | null; published: string; kind: "report" | "commentary" };
 type Content = {
@@ -26,6 +27,7 @@ type Content = {
   ratings: Rating[];
   earnings: Earn[];
   shorts?: Short[] | null;
+  news?: News[] | null;
 };
 
 const nice = (iso: string) =>
@@ -70,7 +72,28 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
         description={`New since ${new Date(c.window_start).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} IST · ${c.tickers.length} stocks: ${c.tickers.join(", ")}`}
       />
 
-      <Section title="Company news (SEC filings)" empty={c.filings.length === 0 && "No new filings on your stocks."}>
+      <Section title="News on your stocks" empty={!(c.news && c.news.length) && "No major news on your stocks."}>
+        <ul className="flex flex-col divide-y divide-border text-sm">
+          {(c.news ?? []).map((n, i) => (
+            <li key={i} className="flex flex-col gap-0.5 py-2 first:pt-0 last:pb-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono font-medium">{n.ticker}</span>
+                {n.today && <Badge variant="info">Today</Badge>}
+                <span>{n.line}</span>
+              </div>
+              {n.url ? (
+                <a href={n.url} target="_blank" rel="noreferrer" className="text-xs text-muted-foreground underline-offset-4 hover:underline">
+                  {n.title} · {n.source} ↗
+                </a>
+              ) : (
+                <span className="text-xs text-muted-foreground">{n.source}</span>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      <Section title="SEC filings by your companies" empty={c.filings.length === 0 && "No new filings on your stocks."}>
         <ul className="flex flex-col divide-y divide-border text-sm">
           {c.filings.map((f, i) => (
             <li key={i} className="flex flex-col gap-1 py-2 first:pt-0 last:pb-0">
