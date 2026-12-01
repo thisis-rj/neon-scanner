@@ -18,12 +18,11 @@ import {
 const NAV = [
   { href: "/", label: "Filings" },
   { href: "/holdings", label: "Holdings" },
-  { href: "/funds", label: "Funds" },
+  { href: "/funds", label: "Fund Moves" },
   { href: "/events", label: "Clusters" },
   { href: "/corporate", label: "Corporate events" },
   { href: "/earnings", label: "Earnings" },
   { href: "/my-stocks", label: "My Stocks" },
-  { href: "/sectors", label: "Sectors" },
   { href: "/short-sellers", label: "Short sellers" },
   { href: "/lag7", label: "Lag7" },
   // { href: "/earnings-test", label: "Earnings test" }, // hidden from the menu (Riya, Nov 2026); page still at /earnings-test

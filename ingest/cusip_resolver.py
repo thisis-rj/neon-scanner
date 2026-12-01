@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import time
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
@@ -119,6 +120,74 @@ def openfigi_lookup(cusips: list[str], max_retries: int = 4) -> dict[str, dict[s
     return out
 
 
+US_EXCH = {"NMS", "NGM", "NCM", "NYQ", "ASE", "PCX", "BTS", "NAS"}
+_SUFFIX = re.compile(r"\b(INC|CORP|CORPORATION|CO|LTD|LIMITED|PLC|NV|N V|SA|AG|SE|LLC|LP|HOLDINGS?|HLDGS|GROUP|GRP|THE|UK|NEW|DEL|CL [A-Z])\b\.?", re.I)
+
+
+def us_quote_for_name(name: str | None) -> dict | None:
+    """Yahoo search result (symbol, sector, industry…) for a US-listed issuer name; see us_ticker_for_name."""
+    words = _SUFFIX.sub(" ", re.sub(r"[^A-Z0-9 ]", " ", (name or "").upper())).split()
+    if not words:
+        return None
+    import yfinance as yf
+    try:
+        quotes = yf.Search(" ".join(words[:4]), max_results=8).quotes
+    except Exception:
+        return None
+    for q in quotes:
+        yname = re.sub(r"[^A-Z0-9 ]", " ", (q.get("longname") or q.get("shortname") or "").upper()).split()
+        if (q.get("exchange") in US_EXCH and q.get("quoteType") in ("EQUITY", "ETF") and yname
+                and yname[0] == words[0] and all(w in yname for w in words[1:3])):
+            return q
+    return None
+
+
+def us_ticker_for_name(name: str | None) -> str | None:
+    """US-listed ticker for an issuer name (Yahoo search), for CUSIPs where OpenFIGI only
+    returns a European copy (Wave Life Sciences came back as 96663EUR, not WVE).
+    Yahoo's name must start with the same word and contain the next two, so a wrong company is not taken."""
+    words = _SUFFIX.sub(" ", re.sub(r"[^A-Z0-9 ]", " ", (name or "").upper())).split()
+    if not words:
+        return None
+    import yfinance as yf
+    try:
+        quotes = yf.Search(" ".join(words[:4]), max_results=8).quotes
+    except Exception:
+        return None
+    for q in quotes:
+        yname = re.sub(r"[^A-Z0-9 ]", " ", (q.get("longname") or q.get("shortname") or "").upper()).split()
+        # Yahoo's name must start with the same word and contain the next key words (Express Inc != American Express)
+        if (q.get("exchange") in US_EXCH and q.get("quoteType") in ("EQUITY", "ETF") and yname
+                and yname[0] == words[0] and all(w in yname for w in words[1:3])):
+            return q.get("symbol")
+    return None
+
+
+def plain_share(ticker: str | None, security_type: str | None) -> bool:
+    """Only ordinary shares / ETFs / ADRs may be re-pointed by name — never a bond, preferred
+    or convertible (OpenFIGI writes those with spaces: "APO 6.75 07/31/26")."""
+    st = (security_type or "").lower()
+    return (bool(ticker) and " " not in ticker and st not in ("corp", "unit")
+            and not any(w in st for w in ("bond", "note", "pref", "conv", "warrant", "right", "debt")))
+
+
+def fix_foreign(sb: Client) -> None:
+    """One-off / repair: re-point CUSIPs mapped to a non-US listing at their US ticker."""
+    rows = [r for r in paginated(sb, "cusip_ticker_map", "cusip,ticker,name,exchange,security_type,resolved_via,last_seen_in_holdings")
+            if r.get("exchange") not in (None, "US", "TRACE", "NONUS") and plain_share(r.get("ticker"), r.get("security_type"))]
+    print(f"  {len(rows)} CUSIPs mapped to a non-US listing", flush=True)
+    fixed = 0
+    for r in rows:
+        t = us_ticker_for_name(r.get("name"))
+        if t:
+            sb.table("cusip_ticker_map").update(dict(ticker=t, exchange="US", resolved_via="openfigi_us_by_name")).eq(
+                "cusip", r["cusip"]).execute()
+            fixed += 1
+            print(f"    {r['ticker']} -> {t}  ({r.get('name')})", flush=True)
+        time.sleep(0.4)
+    print(f"  re-pointed {fixed} to a US ticker", flush=True)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--limit", type=int, default=None, help="max unmapped CUSIPs to resolve this run")
@@ -127,9 +196,13 @@ def main() -> None:
                    help="re-ask OpenFIGI about no-match CUSIPs last tried this many days ago or more")
     p.add_argument("--retry-limit", type=int, default=300,
                    help="max no-match CUSIPs to re-ask per run, oldest attempt first (300 ≈ 75 s)")
+    p.add_argument("--fix-foreign", action="store_true", help="re-point CUSIPs mapped to a non-US listing, then exit")
     args = p.parse_args()
 
     sb = _supabase()
+    if args.fix_foreign:
+        fix_foreign(sb)
+        return
 
     # 1. Unique CUSIPs in holdings_13f, with latest period each appeared in
     print("Loading distinct CUSIPs from holdings_13f…", flush=True)
@@ -181,13 +254,17 @@ def main() -> None:
         now = datetime.now(timezone.utc).isoformat()
         for cusip in batch:
             r = results.get(cusip)
+            if r and r.get("exchange") != "US" and plain_share(r.get("ticker"), r.get("security_type")):  # foreign copy only
+                t = us_ticker_for_name(r.get("name"))
+                if t:
+                    r = dict(r, ticker=t, exchange="US", via="openfigi_us_by_name")
             rows.append({
                 "cusip": cusip,
                 "ticker": r["ticker"] if r else None,
                 "name": r["name"] if r else None,
                 "exchange": r["exchange"] if r else None,
                 "security_type": r["security_type"] if r else None,
-                "resolved_via": "openfigi" if r else "openfigi_nomatch",
+                "resolved_via": (r.get("via") or "openfigi") if r else "openfigi_nomatch",
                 "resolved_at": now,  # the retry clock above reads this
                 "last_seen_in_holdings": last_seen[cusip],
             })

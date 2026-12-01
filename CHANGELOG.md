@@ -2,6 +2,17 @@
 
 What changed, why, and what is still open. Newest first. Add an entry when you change behavior that someone else relies on.
 
+## 2026-12-01 — Fund Moves (was Funds): industries by net $, ETFs by what they hold, sector dropdown + chart
+
+Author: Riya (with Claude).
+
+- **Renamed** /funds to "Fund Moves" in the menu; cleaner header (no "computed" timestamp jargon; "1 fund" singular; IST time). Sectors left the menu: its chart sits at the top of Fund Moves and /sectors redirects there.
+- **Sector dropdown** (`?sector=`): filters industries and stocks to one Yahoo sector (or "ETFs (broad)") and switches the chart to that sector's lines (`SECTOR_TO_LINES` in `web/lib/sectors.ts`).
+- **Industries ranked by net $ invested** (money in − money out at each stock's quarter average price; `IndustryRow.netUsd/boughtUsd/soldUsd`); fund counts stay as a "Net funds" column. Top 3 = most net $ in.
+- **No more "Unclassified"**: `ingest/ticker_labels.py` (migration 049, nightly in the Yahoo job) labels holdings `tickers` has no industry for. ETFs by Yahoo fund category: sector ETFs count toward their sector ("Technology (via ETFs)"); others → Whole US market / International / Bonds / Cash & T-bills / Gold & commodities / Bitcoin & crypto / Strategy & income / Leveraged (ETFs). Companies → Yahoo industry (old tickers found by 13F issuer name). What Yahoo can't label (delisted, taken private) shows as "No label (delisted or renamed)".
+- **CUSIP → ticker**: when OpenFIGI only returns a European copy, `cusip_resolver` now takes the US ticker by issuer name (name must start with the same word and contain the next two; plain shares/ETFs only, never bonds, preferreds, converts, warrants). `--fix-foreign` repaired existing rows (Wave Life Sciences → WVE, Gates → GTES, Expro → XPRO, Arista …).
+- Tests in `tests/web/fund-flow-rules.test.mjs` updated to the $ label rule (three had been stale since 28 Nov) and the sector filter / $ rollup.
+
 ## 2026-12-01 — Big-investor moves feed (Ackman first)
 
 Author: Riya (with Claude).

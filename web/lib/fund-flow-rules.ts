@@ -103,7 +103,7 @@ const labelRank = (r: FlowRow) => LABEL_RANK[label(r) ?? "none"];
 
 export const TIERS = ["S", "A", "B", "C"] as const;
 export const CATEGORIES = ["value", "concentrated", "growth", "activist", "macro", "corporate_strategic"] as const;
-export const UNCLASSIFIED = "Unclassified";
+export const UNCLASSIFIED = "No label (delisted or renamed)";
 
 export const STOCK_SORTS = [
   "net_usd", "label", "net", "tier_net", "conviction_max", "conviction_sum", "streak",
@@ -111,7 +111,7 @@ export const STOCK_SORTS = [
 ] as const;
 export type StockSort = (typeof STOCK_SORTS)[number];
 
-export const ROLLUP_SORTS = ["total_net", "net_bought", "net_sold", "industry"] as const;
+export const ROLLUP_SORTS = ["net_usd", "total_net", "net_bought", "net_sold", "industry"] as const;
 export type RollupSort = (typeof ROLLUP_SORTS)[number];
 
 export type Dir = "asc" | "desc";
@@ -120,6 +120,7 @@ export type LabelFilter = Label | "none" | null;
 export type Filters = {
   view: "industries" | "stocks";
   industry: string | null;
+  sector: string | null; // Yahoo sector, or "ETFs (broad)"
   tiers: string[] | null; // null = all funds
   categories: string[] | null;
   lag: 1 | 2;
@@ -163,7 +164,7 @@ export function parseParams(p: Params): Filters {
   const view = industry || one(p, "view") === "stocks" ? "stocks" : "industries";
   const sorts: readonly string[] = view === "stocks" ? STOCK_SORTS : ROLLUP_SORTS;
   const sortParam = one(p, "sort");
-  const sort = (sortParam && sorts.includes(sortParam) ? sortParam : view === "stocks" ? "net_usd" : "total_net") as
+  const sort = (sortParam && sorts.includes(sortParam) ? sortParam : "net_usd") as
     | StockSort
     | RollupSort;
   const dirParam = one(p, "dir");
@@ -176,6 +177,7 @@ export function parseParams(p: Params): Filters {
   return {
     view,
     industry,
+    sector: one(p, "sector") ?? null,
     tiers: list(p, "tier", TIERS),
     categories: list(p, "style", CATEGORIES),
     lag: one(p, "quarters") === "2" ? 2 : 1,
@@ -202,6 +204,7 @@ export function toQuery(f: Filters, overrides: Record<string, string | null> = {
   const q: Record<string, string> = {};
   if (f.view === "stocks" && !f.industry) q.view = "stocks";
   if (f.industry) q.industry = f.industry;
+  if (f.sector) q.sector = f.sector;
   if (f.tiers) q.tier = f.tiers.join(",");
   if (f.categories) q.style = f.categories.join(",");
   if (f.lag === 2) q.quarters = "2";
@@ -212,7 +215,7 @@ export function toQuery(f: Filters, overrides: Record<string, string | null> = {
   for (const [k, v] of nums) if (v !== null) q[k] = String(v);
   if (f.label) q.label = f.label;
   if (f.watchlist) q.watch = "1";
-  const defaultSort = f.view === "stocks" ? "net_usd" : "total_net";
+  const defaultSort = "net_usd";
   if (f.sort !== defaultSort || f.dir !== defaultDir(f.sort)) {
     q.sort = f.sort;
     q.dir = f.dir;
@@ -241,6 +244,7 @@ export function industryOf(r: Pick<FlowRow, "industry">): string {
 export function applyFilters(rows: FlowRow[], f: Filters, watchlist: Set<string> = new Set()): FlowRow[] {
   return rows.filter((r) => {
     if (f.industry && industryOf(r) !== f.industry) return false;
+    if (f.sector && r.sector !== f.sector) return false;
     if (f.minNet !== null && r.net < f.minNet) return false;
     const cap = r.market_cap_usd;
     if (f.capMinM !== null && (cap === null || cap < f.capMinM * 1e6)) return false;
@@ -303,7 +307,10 @@ export type IndustryRow = {
   netBought: number; // stocks with net > 0
   netSold: number; // stocks with net < 0
   totalNet: number;
-  top: string[]; // up to 3 tickers in the default stock order
+  netUsd: number; // Σ net $ invested over the industry's stocks (rows with no quarter price count 0)
+  boughtUsd: number;
+  soldUsd: number;
+  top: string[]; // up to 3 tickers with the most net $ invested
 };
 
 export function rollup(rows: FlowRow[]): IndustryRow[] {
@@ -321,13 +328,16 @@ export function rollup(rows: FlowRow[]): IndustryRow[] {
     netBought: g.filter((r) => r.net > 0).length,
     netSold: g.filter((r) => r.net < 0).length,
     totalNet: g.reduce((s, r) => s + r.net, 0),
-    top: sortRows(g.filter((r) => r.net > 0), "label", "desc").slice(0, 3).map((r) => r.ticker),
+    netUsd: g.reduce((s, r) => s + (r.net_usd ?? 0), 0),
+    boughtUsd: g.reduce((s, r) => s + (r.bought_usd ?? 0), 0),
+    soldUsd: g.reduce((s, r) => s + (r.sold_usd ?? 0), 0),
+    top: sortRows(g.filter((r) => (r.net_usd ?? 0) > 0), "net_usd", "desc").slice(0, 3).map((r) => r.ticker), // most $ in
   }));
 }
 
 export function sortRollup(rows: IndustryRow[], key: RollupSort, dir: Dir): IndustryRow[] {
   const val = (r: IndustryRow) =>
-    key === "net_bought" ? r.netBought : key === "net_sold" ? r.netSold : key === "total_net" ? r.totalNet : 0;
+    key === "net_usd" ? r.netUsd : key === "net_bought" ? r.netBought : key === "net_sold" ? r.netSold : key === "total_net" ? r.totalNet : 0;
   return [...rows].sort((a, b) => {
     if (key === "industry") return dir === "asc" ? a.industry.localeCompare(b.industry) : b.industry.localeCompare(a.industry);
     return cmp(val(a), val(b), dir) || a.industry.localeCompare(b.industry);

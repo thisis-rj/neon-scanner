@@ -25,3 +25,15 @@ export function lineStyle(i: number): { color: string; dashed: boolean } {
 // One row per US trading day (SMH's calendar); Bitcoin and futures are
 // carried forward to those days so every line has a value on every row.
 export type SectorRow = { date: string } & Record<string, number | string | null>;
+
+// Fund Moves sector dropdown -> the chart lines that track that sector (keys above).
+export const SECTOR_TO_LINES: Record<string, string[]> = {
+  Technology: ["semis", "software"],
+  Industrials: ["defense"],
+  Utilities: ["power", "uranium"],
+  Energy: ["energy", "uranium"],
+  "Financial Services": ["financials"],
+  Healthcare: ["healthcare"],
+  "Basic Materials": ["gold", "silver"],
+  "ETFs (broad)": ["btc", "gold"],
+};

@@ -31,8 +31,29 @@ export async function fetchFundFlows(f: Pick<Filters, "lag" | "tiers" | "categor
     if (batch.length < PAGE) break;
   }
   const board = keepBoardFunds(rows);
-  await addDollars(board);
+  await Promise.all([addDollars(board), addLabels(board)]);
   return { status: "ok", rows: board };
+}
+
+// Holdings with no Yahoo industry in `tickers` (ETFs, companies outside our universe)
+// take theirs from ticker_labels (ingest/ticker_labels.py): ETFs by what they hold,
+// e.g. "Technology (via ETFs)", "Cash & T-bills (ETFs)"; companies by Yahoo's industry.
+async function addLabels(rows: FlowRow[]): Promise<void> {
+  const need = rows.filter((r) => !r.industry).map((r) => r.ticker);
+  if (need.length === 0) return;
+  const sb = supabaseServer();
+  const lab = new Map<string, { industry: string | null; sector: string | null }>();
+  for (let i = 0; i < need.length; i += 200) {
+    const { data } = await sb.from("ticker_labels").select("ticker,industry,sector").in("ticker", need.slice(i, i + 200));
+    for (const d of data ?? []) lab.set(String(d.ticker), { industry: d.industry ?? null, sector: d.sector ?? null });
+  }
+  for (const r of rows) {
+    const l = !r.industry ? lab.get(r.ticker) : undefined;
+    if (l?.industry) {
+      r.industry = l.industry;
+      r.sector = l.sector;
+    }
+  }
 }
 
 // Value each fund's share change at the stock's average price in that quarter

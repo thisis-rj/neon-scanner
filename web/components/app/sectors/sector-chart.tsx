@@ -30,8 +30,8 @@ function Swatch({ i }: { i: number }) {
   );
 }
 
-export function SectorChart({ rows }: { rows: SectorRow[] }) {
-  const [on, setOn] = useState<string[]>(DEFAULT_ON);
+export function SectorChart({ rows, initialOn }: { rows: SectorRow[]; initialOn?: string[] }) {
+  const [on, setOn] = useState<string[]>(initialOn && initialOn.length ? initialOn : DEFAULT_ON);
   const [range, setRange] = useState<Range>("1Y");
 
   // Slice to the range, then index each line to its first value in the range.

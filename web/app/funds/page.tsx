@@ -7,6 +7,7 @@ import { filerShortLabel } from "@/lib/filers";
 import { fetchFundFlows } from "@/lib/fund-flows";
 import {
   CATEGORIES,
+  UNCLASSIFIED,
   LABEL_RULE_TEXT,
   applyFilters,
   label,
@@ -39,6 +40,10 @@ import { Input } from "@/components/ui/input";
 import { Label as FieldLabel } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { SectorSelect } from "@/components/app/sector-select";
+import { SectorChart } from "@/components/app/sectors/sector-chart";
+import { SECTOR_TO_LINES } from "@/lib/sectors";
+import { loadSectorRows } from "@/lib/sector-prices";
 
 // /funds — which stocks the tracked funds are buying or leaving, by industry.
 // Every number is a count of named 13F changes (opened / added / trimmed /
@@ -65,7 +70,7 @@ const EVENT_TEXT: Record<FundDetail["event"], string> = {
 
 export default async function FundsPage({ searchParams }: { searchParams: Promise<Params> }) {
   const f = parseParams(await searchParams);
-  const [result, watchlist] = await Promise.all([fetchFundFlows(f), getWatchlist()]);
+  const [result, watchlist, sectorRows] = await Promise.all([fetchFundFlows(f), getWatchlist(), loadSectorRows()]);
 
   if (result.status === "not_computed") {
     return (
@@ -93,6 +98,13 @@ export default async function FundsPage({ searchParams }: { searchParams: Promis
   const rows = applyFilters(all, f, watchlist);
   const coverage = quarterCoverage(all);
   const computedAt = all.reduce<string | null>((m, r) => (r.computed_at && (!m || r.computed_at > m) ? r.computed_at : m), null);
+  const sectorNames = [...new Set(all.map((r) => r.sector).filter((x): x is string => !!x))].sort((a, b) =>
+    a === "ETFs (broad)" ? 1 : b === "ETFs (broad)" ? -1 : a.localeCompare(b),
+  );
+  const sectorOptions = [
+    { label: "All sectors", href: `/funds${toQuery({ ...f, sector: null })}` },
+    ...sectorNames.map((s) => ({ label: s, href: `/funds${toQuery({ ...f, sector: s, industry: null, view: "industries" })}` })),
+  ];
 
   return (
     <div className="flex flex-col gap-8">
@@ -101,25 +113,37 @@ export default async function FundsPage({ searchParams }: { searchParams: Promis
         meta={
           <>
             <span>
-              <span className="font-medium text-foreground tabular-nums">{all.length.toLocaleString()}</span> stocks with
-              fund changes
+              <span className="font-medium text-foreground tabular-nums">{all.length.toLocaleString()}</span> stocks
             </span>
             {coverage.length > 0 && (
               <span>
-                Funds&apos; newest filings:{" "}
+                Latest filings:{" "}
                 {coverage.map((c, i) => (
                   <span key={c.period}>
-                    {i > 0 && " · "}
-                    <span className="text-foreground">{quarterName(c.period)}</span> ({c.funds} funds)
+                    {i > 0 && ", "}
+                    <span className="text-foreground">{quarterName(c.period)}</span> ({c.funds} {c.funds === 1 ? "fund" : "funds"})
                   </span>
                 ))}
               </span>
             )}
-            {computedAt && <span>computed {new Date(computedAt).toLocaleString()}</span>}
+            {computedAt && (
+              <span>
+                Updated{" "}
+                {new Date(computedAt).toLocaleString("en-GB", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}{" "}
+                IST
+              </span>
+            )}
             <ThirteenFDelayNote />
           </>
         }
       />
+
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-sm text-muted-foreground">Sector</span>
+        <SectorSelect options={sectorOptions} value={f.sector ?? "All sectors"} />
+      </div>
+
+      <SectorChart key={f.sector ?? "all"} rows={sectorRows} initialOn={f.sector ? SECTOR_TO_LINES[f.sector] : undefined} />
 
       <FilterForm f={f} />
 
@@ -137,14 +161,14 @@ export default async function FundsPage({ searchParams }: { searchParams: Promis
 function Header({ f, meta }: { f: Filters; meta?: React.ReactNode }) {
   return (
     <PageHeader
-      title="Funds"
+      title="Fund Moves"
       description={
         <>
-          What the funds on your board did in their latest 13F, stock by stock: who{" "}
-          <span className="text-positive">opened or added</span> (≥10%) and who{" "}
-          <span className="text-negative">trimmed or exited</span>, and how many dollars moved. Each fund is compared
-          with its own previous filing{f.lag === 2 ? " — here, with the filing two quarters back" : ""}. Labels are by
-          net $ invested (Strong = +$1B or more). Read the filings and decide.
+          Where the funds on your board moved money in their latest 13F, by industry. Money{" "}
+          <span className="text-positive">in</span> = new stakes and adds of 10% or more; money{" "}
+          <span className="text-negative">out</span> = cuts of 10% or more and exits, each valued at the stock&apos;s
+          average price that quarter. Each fund is compared with its own previous filing
+          {f.lag === 2 ? " (here, two filings back)" : ""}. ETFs count toward what they hold.
         </>
       }
       meta={meta}
@@ -258,8 +282,8 @@ function IndustryTable({ f, rows }: { f: Filters; rows: FlowRow[] }) {
   );
   return (
     <TableCard
-      title="Industries"
-      description="Each row adds up one industry's stocks. Counts, not dollars, so one mega-cap can't dominate. Click an industry to see its stocks."
+      title={f.sector ? `${f.sector}: industries` : "Industries"}
+      description="Net $ invested = money in − money out across the industry's stocks. Click an industry to see its stocks."
       action={
         <Button asChild variant="outline" size="sm">
           <Link href={`/funds${toQuery(f, { view: "stocks", sort: null, dir: null })}`}>
@@ -277,10 +301,11 @@ function IndustryTable({ f, rows }: { f: Filters; rows: FlowRow[] }) {
               {head("industry", "Industry", "left")}
               <TableHead>Sector</TableHead>
               <TableHead className="text-right">Stocks</TableHead>
-              {head("net_bought", "Net-bought", "right", "Stocks where more funds bought than sold")}
-              {head("net_sold", "Net-sold", "right", "Stocks where more funds sold than bought")}
-              {head("total_net", "Total net funds", "right", "Sum of (buying funds − selling funds) over the industry's stocks")}
-              <TableHead className="pr-6">Top net-bought</TableHead>
+              <TableHead className="text-right">Money in</TableHead>
+              <TableHead className="text-right">Money out</TableHead>
+              {head("net_usd", "Net $ invested", "right", "Money in − money out, at each stock's average price that quarter")}
+              {head("total_net", "Net funds", "right", "Sum of (buying funds − selling funds) over the industry's stocks")}
+              <TableHead className="pr-6">Most $ in</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -296,8 +321,14 @@ function IndustryTable({ f, rows }: { f: Filters; rows: FlowRow[] }) {
                 </TableCell>
                 <TableCell className="text-xs text-muted-foreground">{ind.sector ?? "—"}</TableCell>
                 <TableCell className="text-right tabular-nums">{ind.stocks}</TableCell>
-                <TableCell className="text-right tabular-nums text-positive">{ind.netBought || "—"}</TableCell>
-                <TableCell className="text-right tabular-nums text-negative">{ind.netSold || "—"}</TableCell>
+                <TableCell className="text-right tabular-nums text-positive">{ind.boughtUsd ? fmtUsd(ind.boughtUsd) : "—"}</TableCell>
+                <TableCell className="text-right tabular-nums text-negative">{ind.soldUsd ? fmtUsd(ind.soldUsd) : "—"}</TableCell>
+                <TableCell className="text-right font-medium">
+                  <span className={cn("tabular-nums", ind.netUsd > 0 ? "text-positive" : ind.netUsd < 0 ? "text-negative" : "text-muted-foreground")}>
+                    {ind.netUsd > 0 ? "+" : ind.netUsd < 0 ? "−" : ""}
+                    {fmtUsd(Math.abs(ind.netUsd))}
+                  </span>
+                </TableCell>
                 <TableCell className="text-right"><Signed value={ind.totalNet} /></TableCell>
                 <TableCell className="pr-6">
                   <div className="flex gap-2">
@@ -383,7 +414,7 @@ function StockRow({ r, showIndustry, watched }: { r: FlowRow; showIndustry: bool
         <div className="flex flex-col leading-tight">
           <Ticker className="text-sm">{r.ticker}</Ticker>
           <span className="truncate text-xs text-muted-foreground" title={r.name ?? ""}>{r.name ?? "—"}</span>
-          {showIndustry && <span className="truncate text-[11px] text-muted-foreground/70">{r.industry ?? "Unclassified"}</span>}
+          {showIndustry && <span className="truncate text-[11px] text-muted-foreground/70">{r.industry ?? UNCLASSIFIED}</span>}
         </div>
       </TableCell>
       <TableCell className="text-right">
