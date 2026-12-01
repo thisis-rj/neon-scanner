@@ -42,7 +42,8 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { SectorSelect } from "@/components/app/sector-select";
 import { SectorChart } from "@/components/app/sectors/sector-chart";
-import { SECTOR_TO_LINES } from "@/lib/sectors";
+import { SECTOR_GROUPS, groupOf, linesFor } from "@/lib/sectors";
+import { SectorBreakdown, type SectorRowData } from "@/components/app/sector-breakdown";
 import { loadSectorRows } from "@/lib/sector-prices";
 
 // /funds — which stocks the tracked funds are buying or leaving, by industry.
@@ -95,16 +96,15 @@ export default async function FundsPage({ searchParams }: { searchParams: Promis
   }
 
   const all = result.rows;
-  const rows = applyFilters(all, f, watchlist);
+  const inGroup = (r: FlowRow) => !f.sector || groupOf(r.industry ?? UNCLASSIFIED, r.sector) === f.sector;
+  const rows = applyFilters(all, f, watchlist).filter(inGroup);
   const coverage = quarterCoverage(all);
   const computedAt = all.reduce<string | null>((m, r) => (r.computed_at && (!m || r.computed_at > m) ? r.computed_at : m), null);
-  const sectorNames = [...new Set(all.map((r) => r.sector).filter((x): x is string => !!x))].sort((a, b) =>
-    a === "ETFs (broad)" ? 1 : b === "ETFs (broad)" ? -1 : a.localeCompare(b),
-  );
   const sectorOptions = [
     { label: "All sectors", href: `/funds${toQuery({ ...f, sector: null })}` },
-    ...sectorNames.map((s) => ({ label: s, href: `/funds${toQuery({ ...f, sector: s, industry: null, view: "industries" })}` })),
+    ...SECTOR_GROUPS.map((g) => ({ label: g.label, href: `/funds${toQuery({ ...f, sector: g.key, industry: null, view: "industries" })}` })),
   ];
+  const sectorLabel = SECTOR_GROUPS.find((g) => g.key === f.sector)?.label ?? "All sectors";
 
   return (
     <div className="flex flex-col gap-8">
@@ -140,10 +140,10 @@ export default async function FundsPage({ searchParams }: { searchParams: Promis
 
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-sm text-muted-foreground">Sector</span>
-        <SectorSelect options={sectorOptions} value={f.sector ?? "All sectors"} />
+        <SectorSelect options={sectorOptions} value={sectorLabel} />
       </div>
 
-      <SectorChart key={f.sector ?? "all"} rows={sectorRows} initialOn={f.sector ? SECTOR_TO_LINES[f.sector] : undefined} />
+      <SectorChart key={f.sector ?? "all"} rows={sectorRows} initialOn={linesFor(f.sector)} />
 
       <FilterForm f={f} />
 
@@ -161,16 +161,8 @@ export default async function FundsPage({ searchParams }: { searchParams: Promis
 function Header({ f, meta }: { f: Filters; meta?: React.ReactNode }) {
   return (
     <PageHeader
-      title="Fund Moves"
-      description={
-        <>
-          Where the funds on your board moved money in their latest 13F, by industry. Money{" "}
-          <span className="text-positive">in</span> = new stakes and adds of 10% or more; money{" "}
-          <span className="text-negative">out</span> = cuts of 10% or more and exits, each valued at the stock&apos;s
-          average price that quarter. Each fund is compared with its own previous filing
-          {f.lag === 2 ? " (here, two filings back)" : ""}. ETFs count toward what they hold.
-        </>
-      }
+      title="Sectors"
+      description={`Where the funds on your board moved money in their latest quarterly filing${f.lag === 2 ? " (vs two filings back)" : ""}.`}
       meta={meta}
     />
   );
@@ -274,16 +266,38 @@ function Field({ label: text, htmlFor, children }: { label: string; htmlFor: str
 // ─── Industry rollup (first view) ─────────────────────────────────────────
 
 function IndustryTable({ f, rows }: { f: Filters; rows: FlowRow[] }) {
-  const industries = sortRollup(rollup(rows), f.sort as RollupSort, f.dir);
-  const head = (key: RollupSort, text: string, align: "left" | "right" = "right", title?: string) => (
-    <SortableHead href={`/funds${sortQuery(f, key)}`} active={f.sort === key} dir={f.dir} align={align} title={title}>
-      {text}
-    </SortableHead>
-  );
+  const byGroup = new Map<string, FlowRow[]>();
+  for (const r of rows) {
+    const k = groupOf(r.industry ?? UNCLASSIFIED, r.sector);
+    byGroup.set(k, [...(byGroup.get(k) ?? []), r]);
+  }
+  const money = (inds: ReturnType<typeof rollup>) => ({
+    stocks: inds.reduce((s, x) => s + x.stocks, 0),
+    boughtUsd: inds.reduce((s, x) => s + x.boughtUsd, 0),
+    soldUsd: inds.reduce((s, x) => s + x.soldUsd, 0),
+    netUsd: inds.reduce((s, x) => s + x.netUsd, 0),
+    netFunds: inds.reduce((s, x) => s + x.totalNet, 0),
+  });
+  const data: SectorRowData[] = SECTOR_GROUPS.filter((g) => byGroup.has(g.key)).map((g) => {
+    const g_rows = byGroup.get(g.key)!;
+    const inds = sortRollup(rollup(g_rows), "net_usd", "desc");
+    return {
+      key: g.key,
+      label: g.label,
+      href: `/funds${toQuery({ ...f, sector: g.key })}`,
+      ...money(inds),
+      top: sortRows(g_rows.filter((r) => (r.net_usd ?? 0) > 0), "net_usd", "desc").slice(0, 3).map((r) => r.ticker),
+      subs: inds.map((x) => ({
+        industry: x.industry,
+        href: `/funds${toQuery(f, { industry: x.industry, view: null, sort: null, dir: null })}`,
+        stocks: x.stocks, boughtUsd: x.boughtUsd, soldUsd: x.soldUsd, netUsd: x.netUsd, netFunds: x.totalNet, top: x.top,
+      })),
+    };
+  }).sort((a, b) => b.netUsd - a.netUsd);
   return (
     <TableCard
-      title={f.sector ? `${f.sector}: industries` : "Industries"}
-      description="Net $ invested = money in − money out across the industry's stocks. Click an industry to see its stocks."
+      title="Where the money went"
+      description="Net $ invested = money in − money out. Click a sector for its industries, an industry for its stocks."
       action={
         <Button asChild variant="outline" size="sm">
           <Link href={`/funds${toQuery(f, { view: "stocks", sort: null, dir: null })}`}>
@@ -292,54 +306,7 @@ function IndustryTable({ f, rows }: { f: Filters; rows: FlowRow[] }) {
         </Button>
       }
     >
-      {industries.length === 0 ? (
-        <NoMatches />
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow className="hover:bg-transparent">
-              {head("industry", "Industry", "left")}
-              <TableHead>Sector</TableHead>
-              <TableHead className="text-right">Stocks</TableHead>
-              <TableHead className="text-right">Money in</TableHead>
-              <TableHead className="text-right">Money out</TableHead>
-              {head("net_usd", "Net $ invested", "right", "Money in − money out, at each stock's average price that quarter")}
-              {head("total_net", "Net funds", "right", "Sum of (buying funds − selling funds) over the industry's stocks")}
-              <TableHead className="pr-6">Most $ in</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {industries.map((ind) => (
-              <TableRow key={ind.industry}>
-                <TableCell className="pl-3 font-medium">
-                  <Link
-                    href={`/funds${toQuery(f, { industry: ind.industry, view: null, sort: null, dir: null })}`}
-                    className="underline-offset-4 hover:underline"
-                  >
-                    {ind.industry}
-                  </Link>
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">{ind.sector ?? "—"}</TableCell>
-                <TableCell className="text-right tabular-nums">{ind.stocks}</TableCell>
-                <TableCell className="text-right tabular-nums text-positive">{ind.boughtUsd ? fmtUsd(ind.boughtUsd) : "—"}</TableCell>
-                <TableCell className="text-right tabular-nums text-negative">{ind.soldUsd ? fmtUsd(ind.soldUsd) : "—"}</TableCell>
-                <TableCell className="text-right font-medium">
-                  <span className={cn("tabular-nums", ind.netUsd > 0 ? "text-positive" : ind.netUsd < 0 ? "text-negative" : "text-muted-foreground")}>
-                    {ind.netUsd > 0 ? "+" : ind.netUsd < 0 ? "−" : ""}
-                    {fmtUsd(Math.abs(ind.netUsd))}
-                  </span>
-                </TableCell>
-                <TableCell className="text-right"><Signed value={ind.totalNet} /></TableCell>
-                <TableCell className="pr-6">
-                  <div className="flex gap-2">
-                    {ind.top.length ? ind.top.map((t) => <Ticker key={t}>{t}</Ticker>) : <span className="text-muted-foreground/60">—</span>}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      {data.length === 0 ? <NoMatches /> : <SectorBreakdown rows={data} openKey={f.sector} />}
     </TableCard>
   );
 }
@@ -582,17 +549,17 @@ function Footnotes() {
   return (
     <div className="flex max-w-4xl flex-col gap-2 text-xs leading-relaxed text-pretty text-muted-foreground">
       <p>
-        <span className="text-foreground">Label rule</span> (a threshold over the counts, not a forecast):{" "}
+        <span className="text-foreground">Label rule</span> (a threshold on net $ invested, not a forecast):{" "}
         {LABEL_RULE_TEXT.map((l, i) => (
           <span key={l.label}>
             {i > 0 && " · "}
             <span className="text-foreground">{l.label}</span> = {l.rule}
           </span>
         ))}
-        . Net 0 or −1 gets no label.
+        . No dollar figure (no quarter price) gets no label.
       </p>
       <p>
-        Counts cover the tracked funds that file 13Fs. A fund is compared with its own previous filing, so early filers
+        Covers the funds on your board. A fund is compared with its own previous filing, so early filers
         count the day they file; funds that stopped filing are left out. 13F shows US long equity only: a trim may be a
         hedge or a move elsewhere, and intent isn&apos;t visible. Share counts are adjusted for stock splits. Insider
         counts include every open-market buy. The Holdings page&apos;s Bought/Sold tabs use their own older comparison

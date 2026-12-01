@@ -19,7 +19,7 @@ export async function loadSectorRows(): Promise<SectorRow[]> {
       if (!bySym.has(s)) bySym.set(s, new Map());
       bySym.get(s)!.set(String(r.date), Number(r.close));
     }
-  const calendar = [...(bySym.get("SMH")?.keys() ?? [])].sort();
+  const calendar = [...(bySym.get("SPY")?.keys() ?? bySym.get("SMH")?.keys() ?? [])].sort();
   const last: Record<string, number | null> = {};
   return calendar.map((date) => {
     const row: SectorRow = { date };

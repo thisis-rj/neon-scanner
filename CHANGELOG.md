@@ -2,6 +2,15 @@
 
 What changed, why, and what is still open. Newest first. Add an entry when you change behavior that someone else relies on.
 
+## 2026-12-01 — Sectors page: chart lines = table rows, sub-industries in a dropdown
+
+Author: Riya (with Claude).
+
+- Menu/title "Sectors" (route still /funds); header is one line.
+- Chart lines are now the sectors (XLK, XLV, XLF, XLE, XLI, XLY, XLP, XLC, XLU, XLRE, XLB) plus Gold & silver, Bitcoin, and Whole market (SPY); added to `ingest/sector_prices.py`. The older theme lines (Semiconductors, Software, Defense, Uranium, Silver, Bitcoin miners) stay and appear inside their sector when it's picked.
+- "Where the money went" table: one row per chart line (`SECTOR_GROUPS` / `groupOf` in `web/lib/sectors.ts`), ranked by net $; click a row to open its sub-industries, an industry for its stocks (`components/app/sector-breakdown.tsx`). The sector dropdown filters the table/stocks and switches the chart to that sector + its themes.
+- Ticker repair made strict: exact name after dropping legal-form words; no share-class names, no preferred symbols. Re-checked every earlier repair: 80 kept, 33 put back (e.g. Comstock Inc ≠ Comstock Resources, Independent Bank Group ≠ Independent Bank Corp).
+
 ## 2026-12-01 — Fund Moves (was Funds): industries by net $, ETFs by what they hold, sector dropdown + chart
 
 Author: Riya (with Claude).

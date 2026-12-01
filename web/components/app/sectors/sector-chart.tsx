@@ -9,11 +9,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Pct } from "@/components/app/cells";
 import { cn } from "cn";
 import { fmtUsdExact } from "@/lib/format";
-import { SECTOR_LINES, lineStyle, type SectorRow } from "@/lib/sectors";
+import { DEFAULT_LINES, SECTOR_LINES, lineStyle, type SectorRow } from "@/lib/sectors";
 
 const RANGES = { "1M": 21, "3M": 63, "6M": 126, "1Y": 252, "3Y": 756, "5Y": 1260 } as const;
 type Range = keyof typeof RANGES;
-const DEFAULT_ON = ["btc", "gold", "semis", "defense"];
+const DEFAULT_ON = DEFAULT_LINES;
+const MAIN = 14; // SECTOR_LINES before the theme lines
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const fmtPct = (v: number) => `${v > 0 ? "+" : ""}${(v * 100).toFixed(Math.abs(v) < 0.1 ? 1 : 0)}%`;
 
@@ -69,6 +70,8 @@ export function SectorChart({ rows, initialOn }: { rows: SectorRow[]; initialOn?
   const monthLabel = (iso: string) =>
     RANGES[range] <= 126 ? `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]}` : `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(2, 4)}`;
   const visible = SECTOR_LINES.map((l, i) => ({ l, i })).filter(({ l }) => on.includes(l.key));
+  // Chips: the 14 sector lines, plus the theme lines of the picked sector.
+  const chips = SECTOR_LINES.map((l, i) => ({ l, i })).filter(({ l, i }) => i < MAIN || (initialOn ?? []).includes(l.key));
 
   return (
     <div className="flex flex-col gap-4">
@@ -82,7 +85,7 @@ export function SectorChart({ rows, initialOn }: { rows: SectorRow[]; initialOn?
           className="flex flex-wrap justify-start gap-1.5"
           aria-label="Lines shown on the chart"
         >
-          {SECTOR_LINES.map((l, i) => (
+          {chips.map(({ l, i }) => (
             <ToggleGroupItem
               key={l.key}
               value={l.key}
@@ -178,7 +181,7 @@ export function SectorChart({ rows, initialOn }: { rows: SectorRow[]; initialOn?
             </TableRow>
           </TableHeader>
           <TableBody>
-            {summary.map(({ l, i, px, chg, dd }) => (
+            {summary.filter(({ i, l }) => i < MAIN || (initialOn ?? []).includes(l.key)).map(({ l, i, px, chg, dd }) => (
               <TableRow key={l.key} className={cn(!on.includes(l.key) && "opacity-50")}>
                 <TableCell>
                   <span className="flex items-center gap-2 font-medium">

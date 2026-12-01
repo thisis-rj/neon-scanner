@@ -120,7 +120,7 @@ export type LabelFilter = Label | "none" | null;
 export type Filters = {
   view: "industries" | "stocks";
   industry: string | null;
-  sector: string | null; // Yahoo sector, or "ETFs (broad)"
+  sector: string | null; // Sectors-page group key (web/lib/sectors.ts SECTOR_GROUPS); applied by the page
   tiers: string[] | null; // null = all funds
   categories: string[] | null;
   lag: 1 | 2;
@@ -244,7 +244,6 @@ export function industryOf(r: Pick<FlowRow, "industry">): string {
 export function applyFilters(rows: FlowRow[], f: Filters, watchlist: Set<string> = new Set()): FlowRow[] {
   return rows.filter((r) => {
     if (f.industry && industryOf(r) !== f.industry) return false;
-    if (f.sector && r.sector !== f.sector) return false;
     if (f.minNet !== null && r.net < f.minNet) return false;
     const cap = r.market_cap_usd;
     if (f.capMinM !== null && (cap === null || cap < f.capMinM * 1e6)) return false;

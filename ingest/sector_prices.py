@@ -18,7 +18,8 @@ from supabase import create_client
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-SYMBOLS = ["BTC-USD", "GC=F", "SI=F", "SMH", "ITA", "XLU", "URA", "XLE", "XLF", "XLV", "IGV", "WGMI"]
+SYMBOLS = ["BTC-USD", "GC=F", "SI=F", "SMH", "ITA", "XLU", "URA", "XLE", "XLF", "XLV", "IGV", "WGMI",
+           "XLK", "XLI", "XLY", "XLP", "XLRE", "XLB", "XLC", "SPY"]  # sector lines (Sectors page)
 
 
 def main() -> None:

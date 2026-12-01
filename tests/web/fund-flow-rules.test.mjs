@@ -86,7 +86,7 @@ test("sortQuery flips the active column and starts a new one at its default", ()
   assert.match(sortQuery(f, "streak"), /sort=streak&dir=desc/);
 });
 
-test("applyFilters: industry, sector, numbers (unknowns fail), label and watchlist", () => {
+test("applyFilters: industry, numbers (unknowns fail), label and watchlist", () => {
   const rows = [
     row({ ticker: "AAA", net: 6, net_usd: 2e9 }),
     row({ ticker: "BBB", industry: null, sector: null, net: 2, market_cap_usd: null, net_usd: 5e6 }),
@@ -94,7 +94,6 @@ test("applyFilters: industry, sector, numbers (unknowns fail), label and watchli
   ];
   const t = (p, w) => applyFilters(rows, parseParams(p), w).map((r) => r.ticker);
   assert.deepEqual(t({ industry: UNCLASSIFIED }), ["BBB"]);
-  assert.deepEqual(t({ sector: "Energy" }), ["CCC"]);
   assert.deepEqual(t({ cap_min: "300" }), ["AAA"]); // BBB unknown cap fails; CCC $200M fails
   assert.deepEqual(t({ ret6_max: "60" }), ["AAA", "BBB"]);
   assert.deepEqual(t({ min_net: "2" }), ["AAA", "BBB"]);

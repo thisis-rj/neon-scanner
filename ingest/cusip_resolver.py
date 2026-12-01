@@ -121,46 +121,47 @@ def openfigi_lookup(cusips: list[str], max_retries: int = 4) -> dict[str, dict[s
 
 
 US_EXCH = {"NMS", "NGM", "NCM", "NYQ", "ASE", "PCX", "BTS", "NAS"}
-_SUFFIX = re.compile(r"\b(INC|CORP|CORPORATION|CO|LTD|LIMITED|PLC|NV|N V|SA|AG|SE|LLC|LP|HOLDINGS?|HLDGS|GROUP|GRP|THE|UK|NEW|DEL|CL [A-Z])\b\.?", re.I)
+# Legal-form words only (GROUP / HOLDINGS / BANK stay: Independent Bank Group != Independent Bank Corp).
+_SUFFIX = re.compile(r"\b(INC|INCORPORATED|CORP|CORPORATION|CO|COMPANY|LTD|LIMITED|PLC|NV|SA|AG|SE|LLC|LP|L P|THE|UK|NEW|DEL|DE|CL [A-Z]|ADR|ADS)\b", re.I)
+_ABBR = {"FINL": "FINANCIAL", "INTL": "INTERNATIONAL", "HLDGS": "HOLDINGS", "HLDG": "HOLDING", "GRP": "GROUP",
+         "TECHNOLOGIES": "TECHNOLOGY", "SVCS": "SERVICES", "COMMUNICATIONS": "COMMUNICATION", "PHARMACEUTICALS": "PHARMACEUTICAL",
+         "INDL": "INDUSTRIAL", "INDS": "INDUSTRIES", "MATLS": "MATERIALS", "INVT": "INVESTMENT", "PPTYS": "PROPERTIES", "TR": "TRUST"}
+
+
+def _norm(name: str | None) -> list[str]:
+    words = re.sub(r"[^A-Z0-9 ]", " ", (name or "").upper().replace("&", " AND ")).split()
+    words = [_ABBR.get(w, w) for w in words]
+    return [w for w in _SUFFIX.sub(" ", " ".join(words)).split() if len(w) > 1]  # "N V", "S A" leftovers
 
 
 def us_quote_for_name(name: str | None) -> dict | None:
-    """Yahoo search result (symbol, sector, industry…) for a US-listed issuer name; see us_ticker_for_name."""
-    words = _SUFFIX.sub(" ", re.sub(r"[^A-Z0-9 ]", " ", (name or "").upper())).split()
+    """Yahoo search result for a US-listed issuer whose name matches EXACTLY once legal-form words
+    (Inc, Corp, Ltd, plc, N.V. …) are dropped and abbreviations spelled out. Strict on purpose:
+    Comstock Inc != Comstock Resources, Independent Bank Group != Independent Bank Corp."""
+    if re.search(r"(-\s*[A-Z]|\bCL(ASS)?\s+[A-Z])\s*$", (name or "").upper()):
+        return None  # share class in the name (Liberty Global "-C"): a name search can't tell classes apart
+    words = _norm(name)
     if not words:
         return None
     import yfinance as yf
-    try:
-        quotes = yf.Search(" ".join(words[:4]), max_results=8).quotes
-    except Exception:
-        return None
+    quotes = []
+    for query in dict.fromkeys([" ".join(words[:5]), words[0]]):  # full name, then the first word alone
+        try:
+            quotes += yf.Search(query, max_results=10).quotes
+        except Exception:
+            pass
     for q in quotes:
-        yname = re.sub(r"[^A-Z0-9 ]", " ", (q.get("longname") or q.get("shortname") or "").upper()).split()
-        if (q.get("exchange") in US_EXCH and q.get("quoteType") in ("EQUITY", "ETF") and yname
-                and yname[0] == words[0] and all(w in yname for w in words[1:3])):
+        if (q.get("exchange") in US_EXCH and q.get("quoteType") in ("EQUITY", "ETF") and "-" not in (q.get("symbol") or "")
+                and _norm(q.get("longname") or q.get("shortname")) == words):
             return q
     return None
 
 
 def us_ticker_for_name(name: str | None) -> str | None:
-    """US-listed ticker for an issuer name (Yahoo search), for CUSIPs where OpenFIGI only
-    returns a European copy (Wave Life Sciences came back as 96663EUR, not WVE).
-    Yahoo's name must start with the same word and contain the next two, so a wrong company is not taken."""
-    words = _SUFFIX.sub(" ", re.sub(r"[^A-Z0-9 ]", " ", (name or "").upper())).split()
-    if not words:
-        return None
-    import yfinance as yf
-    try:
-        quotes = yf.Search(" ".join(words[:4]), max_results=8).quotes
-    except Exception:
-        return None
-    for q in quotes:
-        yname = re.sub(r"[^A-Z0-9 ]", " ", (q.get("longname") or q.get("shortname") or "").upper()).split()
-        # Yahoo's name must start with the same word and contain the next key words (Express Inc != American Express)
-        if (q.get("exchange") in US_EXCH and q.get("quoteType") in ("EQUITY", "ETF") and yname
-                and yname[0] == words[0] and all(w in yname for w in words[1:3])):
-            return q.get("symbol")
-    return None
+    """US-listed ticker for an issuer name (see us_quote_for_name), for CUSIPs where OpenFIGI only
+    returns a European copy (Wave Life Sciences came back as 96663EUR, not WVE)."""
+    q = us_quote_for_name(name)
+    return q.get("symbol") if q else None
 
 
 def plain_share(ticker: str | None, security_type: str | None) -> bool:
