@@ -4,8 +4,11 @@ name: Daily report (WhatsApp)
 # build each person's report (daily_reports), send the WhatsApp summary.
 # Report page: /report/<YYYY-MM-DD>-<person>. Built by ingest/daily_report.py.
 on:
+  # Main trigger: Supabase pg_cron starts this at 6:10 PM IST via the GitHub API (migration 046),
+  # because GitHub's own schedule starts hours late (seen: 14h). This 7:00 PM IST schedule is only
+  # a backup; the script never sends the same day's report twice.
   schedule:
-    - cron: '0 13 * * 1-5'
+    - cron: '30 13 * * 1-5'
   workflow_dispatch:
     inputs:
       send:
@@ -32,6 +35,10 @@ env:
   WHATSAPP_TO_VIJAY: ${{ secrets.WHATSAPP_TO_VIJAY }}   # unset = Vijay's report is built but not sent
   GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}            # newsletter inbox (ingest/newsletters.py)
   GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+
+concurrency:  # Supabase trigger + backup schedule never run at the same time (the second then skips)
+  group: daily-report
+  cancel-in-progress: false
 
 jobs:
   report:
@@ -66,6 +73,11 @@ jobs:
       - name: Build reports and send WhatsApp
         if: ${{ github.event_name == 'schedule' || inputs.template == 'none' }}
         run: |
+          # Nightly runs send at 6:30 PM IST sharp (13:00 UTC): wait if the data steps finished early.
+          if [ -z "${{ inputs.since }}" ]; then
+            wait=$(( $(date -u -d 'today 13:00' +%s) - $(date -u +%s) ))
+            if [ $wait -gt 0 ] && [ $wait -lt 1800 ]; then echo "waiting ${wait}s until 6:30 PM IST"; sleep $wait; fi
+          fi
           if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.send }}" = "true" ]; then
             python -m ingest.daily_report --send
           elif [ -n "${{ inputs.since }}" ]; then

@@ -29,11 +29,13 @@ SITE = "https://neon-scanner-riya1910jain-2522s-projects.vercel.app"
 GRAPH = "https://graph.facebook.com/v21.0"
 PHONE_NUMBER_ID = "1047051355158686"   # +91 95890 61463 (not secret)
 WABA_ID = "956091127378728"
-TEMPLATE = "neon_daily_report_v4"
+TEMPLATE = "neon_daily_report_v5"   # account-alert wording, submitted as UTILITY
+FALLBACK_TEMPLATE = "neon_daily_report_v4"  # approved but Meta filed it as MARKETING (capped / silently dropped)
 # Template body (WhatsApp forbids line breaks inside a variable, so each market
 # line is its own variable). Submitted with --submit-template; params filled in send().
 TEMPLATE_BODY = (
-    "📰 Company news: {{1}}\n\n"
+    "Here is today's update on the stocks in your Neon portfolio.\n\n"
+    "📰 News on your stocks: {{1}}\n\n"
     "🗞️ Market takeaway (Short Squeez, Money Stuff): {{2}}\n\n"
     "📊 Market, last US trading day:\n"
     "S&P 500: {{3}}\n"
@@ -47,7 +49,7 @@ TEMPLATE_BODY = (
     "🩳 Short-seller reports: {{11}}\n\n"
     "⭐ Analyst rating changes: {{12}}\n\n"
     "📅 Upcoming earnings: {{13}}\n\n"
-    "Tap below for the full report with details and links."
+    "Tap below to view your full report."
 )
 PARAM_KEYS = ["news", "takeaway", "sp", "ndx", "chips", "btc", "gold", "rate", "vix", "insider", "shorts", "ratings", "earnings"]
 TEMPLATE_EXAMPLE = ["Sanofi is buying Insmed for $175 a share in cash",
@@ -56,6 +58,7 @@ TEMPLATE_EXAMPLE = ["Sanofi is buying Insmed for $175 a share in cash",
                     "🟢 up 0.2%", "🔴 down 0.7%", "🟢 up 0.09 to 4.94%", "🔴 down 4.5 to 23.8 (nervous)",
                     "None on your stocks", "Not connected yet", "INSM 11 downgrades; NVDA 2 upgrades", "SNPS Tue 08 Dec"]
 FIXED_LEN = len(re.sub(r"\{\{\d+\}\}", "", TEMPLATE_BODY))
+V4_FIXED_LEN = FIXED_LEN - len("Here is today's update on the stocks in your Neon portfolio.\n\n") + 2
 IST = timezone(timedelta(hours=5, minutes=30))
 MAX_PARAM = 180
 
@@ -88,13 +91,25 @@ def sb_client():
     return create_client(os.environ["SUPABASE_URL"], os.environ["SUPABASE_SECRET_KEY"])
 
 
-def window_start(now: datetime) -> datetime:
-    """Previous weekday's 13:00 UTC (the previous run)."""
-    d = now.astimezone(timezone.utc).replace(hour=13, minute=0, second=0, microsecond=0)
+def prev_weekday(d: datetime) -> datetime:
     d -= timedelta(days=1)
     while d.weekday() >= 5:
         d -= timedelta(days=1)
     return d
+
+
+def slot(now: datetime) -> datetime:
+    """The 6:30 PM IST (13:00 UTC) weekday report this run is for. A run that starts
+    late (GitHub once started it 14h late) still belongs to the slot it was meant for."""
+    d = now.astimezone(timezone.utc).replace(hour=13, minute=0, second=0, microsecond=0)
+    if now < d - timedelta(minutes=45) or d.weekday() >= 5:
+        d = prev_weekday(d)
+    return d
+
+
+def window_start(now: datetime) -> datetime:
+    """Previous weekday's slot (the previous report)."""
+    return prev_weekday(slot(now))
 
 
 def pct(a: float, b: float) -> str:
@@ -466,25 +481,32 @@ def send(person: str, report_id: str, summary: dict) -> bool:
     if not token or not to:
         print(f"  {person}: no WhatsApp token/number set — built, not sent", flush=True)
         return False
-    st = requests.get(f"{GRAPH}/{WABA_ID}/message_templates", params={"name": TEMPLATE, "fields": "status"},
-                      headers={"Authorization": f"Bearer {token}"}, timeout=30).json()
-    status = (st.get("data") or [{}])[0].get("status")
-    if status != "APPROVED":
-        print(f"  template {TEMPLATE} is {status} — built, not sent", flush=True)
+    use, fixed = None, FIXED_LEN
+    for name, fl in ((TEMPLATE, FIXED_LEN), (FALLBACK_TEMPLATE, V4_FIXED_LEN)):
+        st = requests.get(f"{GRAPH}/{WABA_ID}/message_templates", params={"name": name, "fields": "status,category"},
+                          headers={"Authorization": f"Bearer {token}"}, timeout=30).json()
+        t = (st.get("data") or [{}])[0]
+        print(f"  template {name}: {t.get('status')} / {t.get('category')}", flush=True)
+        if t.get("status") == "APPROVED" and (use is None or t.get("category") == "UTILITY"):
+            use, fixed = name, fl
+            if t.get("category") == "UTILITY":
+                break
+    if not use:
+        print("  no approved template — built, not sent", flush=True)
         return False
     params = [clean_param(summary.get(k, "-")) for k in PARAM_KEYS]
-    total = FIXED_LEN + sum(len(v) for v in params)
+    total = fixed + sum(len(v) for v in params)
     if total > 1024:  # last-resort trim of the news line
         params[0] = params[0][: max(40, len(params[0]) - (total - 1024) - 1)].rstrip(" ,;•") + "…"
     body = dict(messaging_product="whatsapp", to=to, type="template", template=dict(
-        name=TEMPLATE, language=dict(code="en"), components=[
+        name=use, language=dict(code="en"), components=[
             dict(type="body", parameters=[dict(type="text", text=v) for v in params]),
             dict(type="button", sub_type="url", index="0", parameters=[dict(type="text", text=report_id)]),
         ]))
     r = requests.post(f"{GRAPH}/{PHONE_NUMBER_ID}/messages", json=body,
                       headers={"Authorization": f"Bearer {token}"}, timeout=30).json()
     ok = "messages" in r
-    print(f"  {person}: {'sent' if ok else 'send failed: ' + str(r.get('error', {}).get('message'))}", flush=True)
+    print(f"  {person}: {'accepted by WhatsApp via ' + use if ok else 'send failed: ' + str(r.get('error', {}).get('message'))}", flush=True)
     return ok
 
 
@@ -493,15 +515,23 @@ def template_admin(action: str) -> None:
     hdr = {"Authorization": f"Bearer {token}"}
     if action == "submit":
         tpl = dict(name=TEMPLATE, language="en", category="UTILITY", components=[
-            dict(type="HEADER", format="TEXT", text="Neon daily report"),
+            dict(type="HEADER", format="TEXT", text="Your portfolio update"),
             dict(type="BODY", text=TEMPLATE_BODY, example=dict(body_text=[TEMPLATE_EXAMPLE])),
-            dict(type="BUTTONS", buttons=[dict(type="URL", text="Open full report", url=f"{SITE}/report/{{{{1}}}}",
+            dict(type="BUTTONS", buttons=[dict(type="URL", text="View your report", url=f"{SITE}/report/{{{{1}}}}",
                                                example=["2026-11-27-riya"])]),
         ])
         r = requests.post(f"{GRAPH}/{WABA_ID}/message_templates", json=tpl, headers=hdr, timeout=30).json()
     else:
-        r = requests.get(f"{GRAPH}/{WABA_ID}/message_templates", headers=hdr, timeout=30,
-                         params={"name": TEMPLATE, "fields": "name,status,category,rejected_reason"}).json()
+        r = [requests.get(f"{GRAPH}/{WABA_ID}/message_templates", headers=hdr, timeout=30,
+                          params={"name": n, "fields": "name,status,category,rejected_reason"}).json().get("data")
+             for n in (TEMPLATE, FALLBACK_TEMPLATE)]
+        # Sent vs delivered per day (Meta's own counts) — proof of delivery, last 7 days.
+        end = int(datetime.now(timezone.utc).timestamp())
+        a = requests.get(f"{GRAPH}/{WABA_ID}", headers=hdr, timeout=30, params={
+            "fields": f"analytics.start({end - 7 * 86400}).end({end}).granularity(DAY)"}).json()
+        pts = (a.get("analytics") or {}).get("data_points") or []
+        r.append([dict(day=datetime.fromtimestamp(p["start"], IST).date().isoformat(), sent=p.get("sent"),
+                       delivered=p.get("delivered")) for p in pts] or a.get("error"))
     print(json.dumps(r, indent=2), flush=True)
 
 
@@ -518,8 +548,12 @@ def main() -> None:
         return
     sb = sb_client()
     now = datetime.now(timezone.utc)
-    today = now.astimezone(IST).date()
+    today = slot(now).astimezone(IST).date()
     since = datetime.fromisoformat(a.since) if a.since else window_start(now)
+    done = {r["person"] for r in sb.table("daily_reports").select("person,sent_at").eq(
+        "report_date", today.isoformat()).execute().data or [] if r["sent_at"]}
+    if a.send and not a.since and done:
+        print(f"  already sent for {today}: {', '.join(sorted(done))}", flush=True)
     pos = sb.table("portfolio_positions").select("person,ticker").gt("qty", 0).execute().data or []
     people = sorted({r["person"] for r in pos if not a.person or r["person"] == a.person})
     market = market_section()
@@ -530,6 +564,8 @@ def main() -> None:
         print(f"  takeaway skipped: {e}", flush=True)
         market["takeaway"] = None
     for person in people:
+        if a.send and not a.since and person in done:
+            continue
         tickers = sorted({r["ticker"] for r in pos if r["person"] == person})
         content = dict(person=person, date=today.isoformat(), window_start=since.isoformat(), tickers=tickers,
                        market=market, filings=filings_section(tickers, since), insider=insider_section(sb, tickers, since),

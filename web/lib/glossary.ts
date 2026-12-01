@@ -114,7 +114,7 @@ export const CONCEPTS: GlossaryEntry[] = [
     term: "CIK",
     short: "A unique 10-digit ID the SEC gives every filer (company or fund). It's how we link filings to filers reliably.",
     meaning:
-      "The Central Index Key — SEC's primary key. Every fund, every public company, every insider person has one. Berkshire Hathaway = 0001067983, Apple = 0000320193, Ackman's Pershing Square = 0001336528. Don't worry about memorizing them — just know that's how filings link to filers in our system.",
+      "The Central Index Key — SEC's primary key. Every fund, every public company, every insider person has one. Berkshire Hathaway = 0001067983, Apple = 0000320193, Ackman's Pershing Square = 0002026053. Don't worry about memorizing them — just know that's how filings link to filers in our system.",
   },
   {
     term: "CUSIP",

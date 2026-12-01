@@ -2,6 +2,22 @@
 
 What changed, why, and what is still open. Newest first. Add an entry when you change behavior that someone else relies on.
 
+## 2026-12-01 — Daily WhatsApp report: exact 6:30 PM start, no skipped windows, utility template
+
+Author: Riya (with Claude). Why: Mon 30 Nov's report started 14h late (GitHub's scheduler) and Meta silently dropped it (template v4 was approved but filed as MARKETING).
+
+- **Trigger**: Supabase pg_cron (migration 046) calls GitHub's run-workflow API at 12:40 UTC Mon–Fri with the token in Vault `gh_dispatch_token` (`scripts/store_dispatch_token.sh`); the send step waits until 13:00 UTC = 6:30 PM IST. GitHub's own schedule moved to 13:30 UTC as a backup; `concurrency` + "already sent for this date" mean it never double-sends.
+- **Window**: a run belongs to the 6:30 PM slot it was meant for (`slot()`), so a late run still covers everything since the previous slot.
+- **Template v5** (account-update wording, submitted as UTILITY). `send()` uses an approved UTILITY template first, else v4; logs the category. `--template status` also prints Meta's sent/delivered counts for 7 days.
+- **Short attacks**: start date = the current short (a 120-day gap in coverage = an older, separate short); fresh dates replace stored ones; drop counts logged.
+
+## 2026-12-01 — Ackman's 13F moved to the parent CIK; Altimeter (Gerstner) tracked
+
+Author: Riya (with Claude).
+
+- **Pershing Square**: the old CIK 0001336528 files only 13F-NT since Q2 2026 (holdings are reported by the parent); now tracked as Pershing Square Inc., CIK **0002026053** (`config/tracked_filers.yml`, `web/lib/filers.ts`, `web/lib/fund-board.ts`). Old rows stay in the DB under the old CIK.
+- **Altimeter Capital Management (Gerstner)**, CIK 0001541617, added (growth, tier B). Not on Riya's fund board: Altimeter publishes no yearly returns, so it doesn't show on Holdings/Funds until she decides.
+
 ## 2026-11-30 — Short sellers: one row per short attack (not news); Earnings test hidden
 
 Author: Riya (with Claude).

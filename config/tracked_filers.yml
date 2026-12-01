@@ -266,8 +266,8 @@ filers:
     badge: "Math-driven multi-strategy"
 
   # ─── activists (multiplier 2.0 — heaviest in scorer) ─────────────────────
-  - name: "Pershing Square Capital Management (Ackman)"
-    cik: "0001336528"
+  - name: "Pershing Square (Ackman)"
+    cik: "0002026053"  # Pershing Square Inc. (parent) files the 13F since Q2 2026; old 0001336528 now files 13F-NT
     category: activist
     multiplier: 2.0
     tier: S
@@ -475,6 +475,13 @@ filers:
     badge: "Biotech specialist"
 
   # ─── sector specialists — tech (multiplier 1.0) ─────────────────────────
+  - name: "Altimeter Capital Management (Gerstner)"
+    cik: "0001541617"
+    category: growth
+    multiplier: 1.0
+    tier: B
+    badge: "Big bets on tech leaders"
+
   - name: "Whale Rock Capital Management"
     cik: "0001387322"
     category: growth

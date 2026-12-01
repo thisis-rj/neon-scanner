@@ -80,23 +80,37 @@ def firm_token(firm: str) -> str:
     return max(words, key=len) if words else firm
 
 
+GAP_DAYS = 120  # a gap this long with no coverage = an older, separate short (e.g. Burry's 2022 Apple short)
+
+
 def earliest(query: str, must: list[str]) -> dict | None:
-    """Earliest disclosing article: Google News returns the newest ~100, so keep
-    stepping back with before:<date> until nothing older turns up (max 4 steps)."""
-    best = None
-    q = query
+    """Start date of the CURRENT short: Google News returns the newest ~100, so step
+    back with before:<date> (max 4 steps), then walk back from the newest disclosing
+    article and stop at the first gap of GAP_DAYS with no coverage."""
+    seen: dict[str, dict] = {}
+    q, oldest = query, None
     for _ in range(4):
         items = [it for it in gnews(q) if DISCLOSE.search(it["title"]) and not NEGATE.search(it["title"])
                  and all(m.lower() in it["title"].lower() for m in must)]
         if not items:
             break
+        for it in items:
+            seen.setdefault(it["url"], it)
         e = min(items, key=lambda x: x["published"])
-        if best and e["published"] >= best["published"]:
+        if oldest and e["published"] >= oldest:
             break
-        best = e
+        oldest = e["published"]
         q = f"{query} before:{e['published']}"
         time.sleep(0.8)
-    return best
+    if not seen:
+        return None
+    chain = sorted(seen.values(), key=lambda x: x["published"], reverse=True)
+    first = chain[0]
+    for it in chain[1:]:
+        if (date.fromisoformat(first["published"]) - date.fromisoformat(it["published"])).days > GAP_DAYS:
+            break
+        first = it
+    return first
 
 
 US_EXCH = {"NMS", "NGM", "NCM", "NYQ", "ASE", "PCX", "BTS", "NAS"}
@@ -200,11 +214,14 @@ def main() -> None:
         if a.get("company") and k not in seen:
             seen.add(k)
             uniq.append(a)
+    print(f"  {len(attacks)} attacks extracted, {len(uniq)} unique", flush=True)
     rows = []
+    miss = {"ticker": 0, "firm": 0, "date": 0}
     for a in uniq:
         company, firm = a["company"], a.get("firm")
         ticker = resolve_ticker(company)
         if not ticker:
+            miss["ticker"] += 1
             continue
         short_co = re.sub(r"\b(Inc|Corp|Corporation|Ltd|plc|Holdings|Group|Co)\b\.?", "", company).strip(" ,.")
         if not firm:
@@ -214,28 +231,30 @@ def main() -> None:
             firm = None if not name or name.lower() == "unknown" else name
             time.sleep(1)
         if not firm:
+            miss["firm"] += 1
             continue
         firm_key = next((f for f in FIRMS if f.lower() in firm.lower() or firm.lower() in f.lower()), firm)
         tok = firm_token(firm_key)
         first = earliest(f'"{tok}" "{short_co}"', [tok, short_co.split()[0]])
         time.sleep(1)
         if not first:
+            miss["date"] += 1
             continue
         rows.append(dict(ticker=ticker, firm=firm_key, announced=first["published"], company=company,
                          first_url=first["url"], first_title=first["title"], first_source=first["source"],
                          price_announced=close_on(ticker, first["published"]),
                          updated_at=datetime.now(timezone.utc).isoformat()))
+    print(f"  dropped: no US ticker {miss['ticker']}, no firm {miss['firm']}, no dated article {miss['date']}", flush=True)
     best: dict[tuple, dict] = {}
     for r in rows:  # keep the earliest date per (ticker, firm)
         k = (r["ticker"], r["firm"])
         if k not in best or r["announced"] < best[k]["announced"]:
             best[k] = r
-    # Accumulate across runs (the extraction can miss an attack on a given night):
-    # never delete; keep the EARLIEST announced date already stored.
+    # Accumulate across runs (the extraction can miss an attack on a given night): never delete.
     if best:
         have = {(r["ticker"], r["firm"]): r["announced"] for r in
                 sb.table("short_campaigns").select("ticker,firm,announced").execute().data or []}
-        rows_out = [r for k, r in best.items() if k not in have or r["announced"] < have[k]]
+        rows_out = list(best.values())  # today's date wins (bounded to the current short by GAP_DAYS)
         if rows_out:
             sb.table("short_campaigns").upsert(rows_out, on_conflict="ticker,firm").execute()
     print(f"short attacks: {len(best)} ({', '.join(f'{t} by {f} {r['announced']}' for (t, f), r in list(best.items())[:12])})", flush=True)
