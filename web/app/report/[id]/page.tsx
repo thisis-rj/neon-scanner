@@ -14,6 +14,7 @@ type Filing = { ticker: string; form: string; filed: string; label: string; what
 type Insider = { side: "buy" | "sell"; ticker: string; name: string; role: string; date: string; usd: number };
 type Rating = { ticker: string; firm: string; kind: string; grade: string; target: string; at: string };
 type News = { ticker: string; line: string; today: boolean; url: string | null; title: string | null; source: string | null; published: string };
+type Move = { investor: string; ticker: string; action: string; announced: string; detail: string | null; url: string | null; source: string | null };
 type Earn = { ticker: string; name: string | null; date: string };
 type Short = { url: string; ticker: string; firms: string[]; title: string; source: string | null; published: string; kind: "report" | "commentary" };
 type Content = {
@@ -28,6 +29,7 @@ type Content = {
   earnings: Earn[];
   shorts?: Short[] | null;
   news?: News[] | null;
+  moves?: Move[] | null;
 };
 
 const nice = (iso: string) =>
@@ -92,6 +94,27 @@ export default async function ReportPage({ params }: { params: Promise<{ id: str
           ))}
         </ul>
       </Section>
+
+      {c.moves && c.moves.length > 0 && (
+        <Section title="Big-investor moves (reported in the news, faster than their 13F)">
+          <ul className="flex flex-col divide-y divide-border text-sm">
+            {c.moves.map((m, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2 py-2 first:pt-0 last:pb-0">
+                <span className="font-medium">{m.investor}</span>
+                <Badge variant={/sold|trim|short/.test(m.action) ? "negative" : "positive"}>{m.action}</Badge>
+                <span className="font-mono">{m.ticker}</span>
+                {m.url ? (
+                  <a href={m.url} target="_blank" rel="noreferrer" className="text-muted-foreground underline-offset-4 hover:underline">
+                    {m.detail} · {m.source} ↗
+                  </a>
+                ) : (
+                  <span className="text-muted-foreground">{m.detail}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
 
       <Section title="SEC filings by your companies" empty={c.filings.length === 0 && "No new filings on your stocks."}>
         <ul className="flex flex-col divide-y divide-border text-sm">

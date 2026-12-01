@@ -457,6 +457,13 @@ def news_section(sb, tickers: list[str], since: datetime, today: date, names: di
     return out
 
 
+def moves_section(sb, since: datetime) -> list[dict]:
+    """Famous investors' public moves first stored since the window (ingest/investor_moves.py)."""
+    rows = sb.table("investor_moves").select("investor,ticker,action,announced,detail,url,source,first_seen").gte(
+        "first_seen", since.isoformat()).order("announced", desc=True).execute().data or []
+    return rows
+
+
 def earnings_section(sb, tickers: list[str], today: date) -> list[dict]:
     rows = sb.table("earnings_calendar").select("ticker,name,next_earnings").in_("ticker", tickers).gte(
         "next_earnings", today.isoformat()).lte("next_earnings", (today + timedelta(days=14)).isoformat()).execute().data or []
@@ -530,7 +537,10 @@ def summarize(content: dict) -> dict:
         out.setdefault(k, "n/a")
     # News: up to 5, most important first; each headline shortened so the whole message fits 1,024 chars.
     prio = {w: i for i, (_, w) in enumerate(LABEL_ORDER)}
-    heads = [f"{n['ticker']}: {'📅 ' if n['today'] else ''}{n['line']}" for n in content.get("news") or []]
+    news = content.get("news") or []
+    heads = [f"{n['ticker']}: 📅 {n['line']}" for n in news if n["today"]]
+    heads += [f"{m['investor'].split()[-1]}: {m['detail']} ({m['ticker']})" for m in content.get("moves") or []]
+    heads += [f"{n['ticker']}: {n['line']}" for n in news if not n["today"]]
     for f in sorted([x for x in fil if x["level"] == "high"], key=lambda x: prio.get(x["label"], 50)):
         heads.append(f"{f['ticker']}: {f['summary'].rstrip('.')}" if f.get("summary") else f"{f['ticker']}: {f['label']}")
     budget = 1015 - FIXED_LEN - sum(len(v) for v in out.values())
@@ -639,6 +649,7 @@ def main() -> None:
     names = {r["ticker"]: r.get("stock_name") for r in pos}
     all_t = sorted({r["ticker"] for r in pos if not a.person or r["person"] == a.person})
     news_all = news_section(sb, all_t, since, today, names)
+    moves = moves_section(sb, since)
     people = sorted({r["person"] for r in pos if not a.person or r["person"] == a.person})
     market = market_section()
     try:
@@ -654,7 +665,7 @@ def main() -> None:
         content = dict(person=person, date=today.isoformat(), window_start=since.isoformat(), tickers=tickers,
                        market=market, filings=filings_section(tickers, since), insider=insider_section(sb, tickers, since),
                        ratings=ratings_section(sb, tickers, since), earnings=earnings_section(sb, tickers, today),
-                       shorts=shorts_section(sb, tickers, since), news=[n for n in news_all if n["ticker"] in tickers])
+                       shorts=shorts_section(sb, tickers, since), news=[n for n in news_all if n["ticker"] in tickers], moves=moves)
         summary = summarize(content)
         sb.table("daily_reports").upsert(dict(person=person, report_date=today.isoformat(), window_start=since.isoformat(),
                                               built_at=now.isoformat(), summary=summary, content=content),

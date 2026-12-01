@@ -2,7 +2,8 @@ import { supabaseServer } from "@/lib/supabase";
 import { filerInfo, tier } from "@/lib/filers";
 import { onBoard, boardFund } from "@/lib/fund-board";
 import { BoardBadge } from "@/components/app/board-badge";
-import { daysAgo, fmtShares, fmtUsd } from "@/lib/format";
+import { Badge } from "@/components/ui/badge";
+import { daysAgo, fmtShares, fmtUsd, shortDate } from "@/lib/format";
 import { cn } from "cn";
 import { TierFilter } from "@/components/TierFilter";
 import { FilerCardTabs } from "@/components/FilerCardTabs";
@@ -592,6 +593,11 @@ export default async function HoldingsPage() {
   // Riya's fund board (lib/fund-board.ts): only funds that passed her rule or are legends.
   const filers = all.filers.filter((f) => onBoard(f.cik));
   const { total, prices, industries, costs } = all;
+  // Public moves since each fund's last 13F, from news of the investor's posts / letters (ingest/investor_moves.py).
+  type Move = { cik: string; ticker: string; action: string; announced: string; detail: string | null; url: string | null; source: string | null };
+  const { data: moveRows } = await supabaseServer().from("investor_moves").select("cik,ticker,action,announced,detail,url,source").order("announced", { ascending: false });
+  const movesBy = new Map<string, Move[]>();
+  for (const m of (moveRows ?? []) as Move[]) movesBy.set(m.cik, [...(movesBy.get(m.cik) ?? []), m]);
   // (nameToTicker mutation already applied to position.ticker in fetchHoldings)
 
   // Counts per tier for the filter badges. Filtering itself is client-side
@@ -703,6 +709,30 @@ export default async function HoldingsPage() {
                   );
                 })()}
               </div>
+
+              {(() => {
+                const ms = (movesBy.get(f.cik) ?? []).filter((m) => !f.latestPeriod || m.announced > f.latestPeriod);
+                if (ms.length === 0) return null;
+                return (
+                  <div className="mx-4 rounded-md border border-border px-3 py-2 text-xs">
+                    <p className="mb-1 font-medium text-muted-foreground">Public moves since this filing (reported in the news, not yet in a 13F)</p>
+                    <ul className="flex flex-col gap-1">
+                      {ms.map((m) => (
+                        <li key={`${m.ticker}|${m.action}|${m.announced}`} className="flex flex-wrap items-center gap-2">
+                          <span className="tabular-nums text-muted-foreground">{shortDate(m.announced)}</span>
+                          <Badge variant={/sold|trim|short/.test(m.action) ? "negative" : "positive"} className="font-normal">{m.action}</Badge>
+                          <span className="font-mono">{m.ticker}</span>
+                          {m.url ? (
+                            <a href={m.url} target="_blank" rel="noreferrer" className="underline-offset-4 hover:underline">{m.detail} · {m.source} ↗</a>
+                          ) : (
+                            <span>{m.detail}</span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                );
+              })()}
 
               <FilerCardTabs
                 changesCount={f.news.length + f.adds.length}

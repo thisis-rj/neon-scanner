@@ -70,6 +70,10 @@ jobs:
         if: ${{ github.event_name == 'schedule' || inputs.template == 'none' }}
         run: python -m ingest.short_campaigns
         continue-on-error: true
+      - name: Big-investor moves (Ackman) from the news
+        if: ${{ github.event_name == 'schedule' || inputs.template == 'none' }}
+        run: python -m ingest.investor_moves
+        continue-on-error: true
       - name: Build reports and send WhatsApp
         if: ${{ github.event_name == 'schedule' || inputs.template == 'none' }}
         run: |

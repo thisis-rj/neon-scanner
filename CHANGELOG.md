@@ -2,6 +2,14 @@
 
 What changed, why, and what is still open. Newest first. Add an entry when you change behavior that someone else relies on.
 
+## 2026-12-01 — Big-investor moves feed (Ackman first)
+
+Author: Riya (with Claude).
+
+- **`ingest/investor_moves.py`** (migration 048 `investor_moves`; runs in `daily-report.yml` before the build): Google News on "Ackman" / "Pershing Square" (carries his X posts, letters and fund press releases; pershingsquareholdings.com blocks automated reads with a Cloudflare challenge, so it isn't used). AI keeps only concrete moves (new stake / added / trimmed / sold out / short / activist); ticker from Yahoo search only. Dropped: headlines about the 13F (regex) and any move that matches the fund's latest 13F change (press write-ups of the filing). A move is announced once.
+- **Report**: moves appear in the news line after today's events ("Ackman: … (TICKER)") and in a "Big-investor moves" section on the report page.
+- **Holdings**: the fund's card shows "Public moves since this filing" when there are any.
+
 ## 2026-12-01 — Report: real news on your stocks; overnight job started by Supabase; Holdings shows industry
 
 Author: Riya (with Claude).
